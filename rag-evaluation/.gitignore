@@ -1,0 +1,28 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+
+# Environment files and credentials
+.env
+*.pem
+*.key
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Vector database local artifacts
+faiss_index/
+*.faiss
+*.pkl
+
+# Operating system artifacts
+.DS_Store
+Thumbs.db

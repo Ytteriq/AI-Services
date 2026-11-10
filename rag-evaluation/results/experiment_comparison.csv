@@ -1,0 +1,9 @@
+metric,baseline_rag,guarded_rag,difference
+Grounding Pass Rate (%),96.0,100.0,+4.0%
+Mean Grounding Score (0-1),0.97,0.989,+0.019
+Unsupported / Hallucinated Rate (%),4.0,0.0,-4.0%
+Overall Fallback Rate (%),22.0,22.0,+0.0%
+Appropriate Fallback on Unanswerable (%),100.0,100.0,+0.0%
+Mean Latency (seconds),5.57,15.58,+10.00s
+P95 Latency (seconds),8.85,24.26,+15.41s
+Retry Rate (%),0.0,2.0,+2.0%

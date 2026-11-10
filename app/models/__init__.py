@@ -1,0 +1,23 @@
+"""app/models/__init__.py – Export all ORM models."""
+
+from app.models.user import User
+from app.models.tenant import Tenant
+from app.models.tenant_membership import TenantMembership
+from app.models.knowledge_base import KnowledgeBase
+from app.models.data_source import DataSource, SourceType, SourceStatus
+from app.models.source_page import SourcePage, PageStatus
+from app.models.ingestion_job import IngestionJob, JobStatus
+
+__all__ = [
+    "User",
+    "Tenant",
+    "TenantMembership",
+    "KnowledgeBase",
+    "DataSource",
+    "SourceType",
+    "SourceStatus",
+    "SourcePage",
+    "PageStatus",
+    "IngestionJob",
+    "JobStatus",
+]

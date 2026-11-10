@@ -1,0 +1,104 @@
+# ==============================================================================
+# Environment & Secrets (Never commit secrets)
+# ==============================================================================
+.env
+.env.*
+*.env
+*.env.*
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+frontend/.env*
+!.env.example
+!frontend/.env.example
+*.pem
+*.key
+*.cert
+*.crt
+
+# ==============================================================================
+# Node.js & Next.js
+# ==============================================================================
+node_modules/
+*/node_modules/
+frontend/node_modules/
+.next/
+*/.next/
+frontend/.next/
+out/
+build/
+dist/
+.vercel
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ==============================================================================
+# Python & Virtual Environments
+# ==============================================================================
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+__pycache__/
+*/__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ==============================================================================
+# Testing & Code Quality
+# ==============================================================================
+.pytest_cache/
+*/.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+.mypy_cache/
+.ruff_cache/
+
+# ==============================================================================
+# Storage, Local Databases & Crawlers
+# ==============================================================================
+storage/tenants/*
+!storage/tenants/.gitkeep
+data/
+*.sqlite
+*.sqlite3
+*.db
+.crawl4ai/
+crawl4ai/
+rag-evaluation/faiss_index/
+
+# ==============================================================================
+# Logs & Temporary Files
+# ==============================================================================
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+
+# ==============================================================================
+# IDE & Operating System Files
+# ==============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
