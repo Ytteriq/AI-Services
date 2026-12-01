@@ -1,6 +1,7 @@
 """app/models/__init__.py – Export all ORM models."""
 
 from app.models.user import User
+from app.models.user_session import UserSession
 from app.models.tenant import Tenant
 from app.models.tenant_membership import TenantMembership
 from app.models.knowledge_base import KnowledgeBase
@@ -12,6 +13,7 @@ from app.models.usage import TenantMonthlyUsage
 
 __all__ = [
     "User",
+    "UserSession",
     "Tenant",
     "TenantMembership",
     "KnowledgeBase",

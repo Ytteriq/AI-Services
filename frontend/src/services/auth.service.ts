@@ -1,26 +1,47 @@
 import { apiClient } from "./api-client";
 import {
   AuthMeResponse,
+  CsrfResponse,
+  LogoutResponse,
   Tenant,
-  TokenResponse,
   WorkspaceMember,
   WorkspaceMembersResponse,
 } from "@/types/auth";
 
 export const authService = {
-  async login(email: string, password: string): Promise<TokenResponse> {
-    const res = await apiClient.post<TokenResponse>("/auth/login", {
+  async getCsrfToken(): Promise<CsrfResponse> {
+    const res = await apiClient.get<CsrfResponse>("/auth/csrf");
+    return res.data;
+  },
+
+  async login(email: string, password: string): Promise<AuthMeResponse> {
+    const res = await apiClient.post<AuthMeResponse>("/auth/login", {
       email,
       password,
     });
     return res.data;
   },
 
-  async register(email: string, password: string): Promise<TokenResponse> {
-    const res = await apiClient.post<TokenResponse>("/auth/register", {
+  async register(email: string, password: string): Promise<AuthMeResponse> {
+    const res = await apiClient.post<AuthMeResponse>("/auth/register", {
       email,
       password,
     });
+    return res.data;
+  },
+
+  async refresh(): Promise<AuthMeResponse> {
+    const res = await apiClient.post<AuthMeResponse>("/auth/refresh", {});
+    return res.data;
+  },
+
+  async logout(): Promise<LogoutResponse> {
+    const res = await apiClient.post<LogoutResponse>("/auth/logout", {});
+    return res.data;
+  },
+
+  async logoutAll(): Promise<LogoutResponse> {
+    const res = await apiClient.post<LogoutResponse>("/auth/logout-all", {});
     return res.data;
   },
 

@@ -39,7 +39,9 @@ def _upload_file(client, kb_id, headers, filename, content, content_type="text/p
 def test_upload_txt_file(client: TestClient, doc_setup, tmp_path):
     user, tenant, kb = doc_setup
     headers = auth_headers(user)
-    with patch("app.routes.documents.create_source_directory"), \
+    local_cfg = MagicMock(R2_ENABLED=False, max_upload_size_bytes=20 * 1024 * 1024, MAX_UPLOAD_SIZE_MB=20)
+    with patch("app.routes.documents.get_settings", return_value=local_cfg), \
+         patch("app.routes.documents.create_source_directory"), \
          patch("app.routes.documents.save_uploaded_file") as mock_save:
         mock_save.return_value = ("tenant/source/original/original.txt", "abc123", 20)
         response = _upload_file(client, kb.id, headers, "test.txt", b"Hello World content")
@@ -54,7 +56,9 @@ def test_upload_txt_file(client: TestClient, doc_setup, tmp_path):
 def test_upload_markdown_file(client: TestClient, doc_setup):
     user, _, kb = doc_setup
     headers = auth_headers(user)
-    with patch("app.routes.documents.create_source_directory"), \
+    local_cfg = MagicMock(R2_ENABLED=False, max_upload_size_bytes=20 * 1024 * 1024, MAX_UPLOAD_SIZE_MB=20)
+    with patch("app.routes.documents.get_settings", return_value=local_cfg), \
+         patch("app.routes.documents.create_source_directory"), \
          patch("app.routes.documents.save_uploaded_file") as mock_save:
         mock_save.return_value = ("tenant/source/original/original.md", "def456", 30)
         response = _upload_file(client, kb.id, headers, "readme.md", b"# Hello", "text/markdown")

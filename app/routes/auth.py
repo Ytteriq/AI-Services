@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_tenant, get_current_user
 from app.models.knowledge_base import KnowledgeBase
@@ -17,9 +20,11 @@ from app.models.tenant import Tenant
 from app.models.tenant_membership import TenantMembership
 from app.models.user import User
 from app.schemas.ingestion import (
+    AuthSessionResponse,
+    CsrfTokenResponse,
+    LogoutResponse,
     TenantCreateRequest,
     TenantUpdateRequest,
-    TokenResponse,
     TransferOwnershipRequest,
     UserLoginRequest,
     UserRegisterRequest,
@@ -30,6 +35,7 @@ from app.schemas.ingestion import (
 from app.security.authentication import (
     authenticate_user,
     create_access_token,
+    decode_access_token_payload,
     get_user_by_email,
     get_user_by_id,
     register_user,
@@ -40,18 +46,31 @@ from app.security.authorization import (
     require_tenant_membership,
     require_workspace_owner,
 )
+from app.security.csrf import generate_csrf_token
+from app.services.session_service import (
+    RefreshTokenError,
+    clear_auth_cookies,
+    create_session,
+    revoke_all_user_sessions,
+    revoke_session_by_refresh_token,
+    revoke_session_family,
+    rotate_refresh_session,
+    set_auth_cookies,
+    set_csrf_cookie,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["auth"])
 
 
-@router.get("/auth/me")
-def get_me(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Return authenticated user profile and primary workspace details."""
-    tenant = get_primary_tenant(db, current_user)
+def _build_auth_payload(
+    db: Session,
+    user: User,
+    *,
+    csrf_token: Optional[str] = None,
+) -> dict:
+    """Serialize authenticated user and primary workspace without exposing raw tokens."""
+    tenant = get_primary_tenant(db, user)
     tenant_data = None
     if tenant:
         tenant_data = {
@@ -59,43 +78,203 @@ def get_me(
             "name": tenant.name,
             "slug": tenant.slug,
             "status": tenant.status,
-            "is_owner": tenant.owner_id == current_user.id,
+            "is_owner": tenant.owner_id == user.id,
             "owner_id": str(tenant.owner_id) if tenant.owner_id else None,
         }
 
-    return {
+    payload = {
         "user": {
-            "id": str(current_user.id),
-            "email": current_user.email,
+            "id": str(user.id),
+            "email": user.email,
         },
         "tenant": tenant_data,
     }
+    if csrf_token is not None:
+        payload["csrf_token"] = csrf_token
+    return payload
 
 
-@router.post("/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: UserRegisterRequest, db: Session = Depends(get_db)):
-    """Register a new user and return a JWT token."""
+def _unauthorized_clearing_cookies(detail: str) -> JSONResponse:
+    err = JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={"detail": detail},
+    )
+    clear_auth_cookies(err)
+    return err
+
+
+@router.get("/auth/csrf", response_model=CsrfTokenResponse)
+def get_csrf_token(request: Request, response: Response):
+    """Issue or return the double-submit CSRF cookie + header token."""
+    settings = get_settings()
+    csrf_token = request.cookies.get(settings.CSRF_COOKIE_NAME) or generate_csrf_token()
+    set_csrf_cookie(response, csrf_token)
+    return {"csrf_token": csrf_token}
+
+
+@router.get("/auth/me", response_model=AuthSessionResponse)
+def get_me(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return authenticated user profile and primary workspace details."""
+    return _build_auth_payload(db, current_user)
+
+
+@router.post(
+    "/auth/register",
+    response_model=AuthSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def register(
+    payload: UserRegisterRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Register a new user, create initial session, and set HttpOnly auth cookies."""
     try:
         user = register_user(db, payload.email, payload.password)
-        db.commit()
+        db.flush()
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    token = create_access_token(str(user.id))
-    return TokenResponse(access_token=token)
+    session, refresh_token = create_session(db, user.id, request=request)
+    db.commit()
+    db.refresh(user)
+
+    access_token = create_access_token(
+        str(user.id),
+        session_id=str(session.id),
+        token_family_id=str(session.token_family_id),
+    )
+    csrf_token = generate_csrf_token()
+    set_auth_cookies(
+        response,
+        access_token=access_token,
+        refresh_token=refresh_token,
+        csrf_token=csrf_token,
+    )
+    return _build_auth_payload(db, user, csrf_token=csrf_token)
 
 
-@router.post("/auth/login", response_model=TokenResponse)
-def login(payload: UserLoginRequest, db: Session = Depends(get_db)):
-    """Authenticate with email and password; returns a JWT token."""
+@router.post("/auth/login", response_model=AuthSessionResponse)
+def login(
+    payload: UserLoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Authenticate credentials, create session, and set HttpOnly auth cookies."""
     user = authenticate_user(db, payload.email, payload.password)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
-    token = create_access_token(str(user.id))
-    return TokenResponse(access_token=token)
+
+    session, refresh_token = create_session(db, user.id, request=request)
+    db.commit()
+
+    access_token = create_access_token(
+        str(user.id),
+        session_id=str(session.id),
+        token_family_id=str(session.token_family_id),
+    )
+    csrf_token = generate_csrf_token()
+    set_auth_cookies(
+        response,
+        access_token=access_token,
+        refresh_token=refresh_token,
+        csrf_token=csrf_token,
+    )
+    return _build_auth_payload(db, user, csrf_token=csrf_token)
+
+
+@router.post("/auth/refresh", response_model=AuthSessionResponse)
+def refresh_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Validate the HttpOnly refresh cookie, atomically rotate the refresh token,
+    detect reuse attacks, and issue fresh HttpOnly access + refresh cookies.
+    """
+    settings = get_settings()
+    raw_refresh = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+    if not raw_refresh:
+        return _unauthorized_clearing_cookies("Missing refresh token.")
+
+    try:
+        user, new_session, new_refresh_token = rotate_refresh_session(
+            db, raw_refresh, request=request
+        )
+    except RefreshTokenError as exc:
+        return _unauthorized_clearing_cookies(str(exc))
+
+    access_token = create_access_token(
+        str(user.id),
+        session_id=str(new_session.id),
+        token_family_id=str(new_session.token_family_id),
+    )
+    csrf_token = generate_csrf_token()
+    set_auth_cookies(
+        response,
+        access_token=access_token,
+        refresh_token=new_refresh_token,
+        csrf_token=csrf_token,
+    )
+    return _build_auth_payload(db, user, csrf_token=csrf_token)
+
+
+@router.post("/auth/logout", response_model=LogoutResponse)
+def logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Revoke the current session family in PostgreSQL and clear auth cookies.
+    Works even if the access JWT has already expired, using either the refresh
+    cookie or the family claim in the signed access cookie.
+    """
+    settings = get_settings()
+    revoked_family = None
+
+    raw_refresh = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+    if raw_refresh:
+        revoked_family = revoke_session_by_refresh_token(
+            db, raw_refresh, reason="logout"
+        )
+
+    if revoked_family is None:
+        raw_access = request.cookies.get(settings.ACCESS_COOKIE_NAME)
+        if raw_access:
+            payload = decode_access_token_payload(raw_access, verify_exp=False)
+            if payload and payload.get("fid"):
+                try:
+                    family_uuid = uuid.UUID(str(payload["fid"]))
+                    revoke_session_family(db, family_uuid, reason="logout")
+                except ValueError:
+                    pass
+
+    db.commit()
+    clear_auth_cookies(response)
+    return {"detail": "Logged out successfully."}
+
+
+@router.post("/auth/logout-all", response_model=LogoutResponse)
+def logout_all_sessions(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Revoke every active session for the authenticated user."""
+    revoke_all_user_sessions(db, current_user.id, reason="logout_all")
+    db.commit()
+    clear_auth_cookies(response)
+    return {"detail": "Logged out from all active sessions."}
 
 
 @router.post("/tenants", status_code=status.HTTP_201_CREATED)

@@ -37,11 +37,25 @@ class Settings(BaseSettings):
     DATABASE_URL: str  # required – must be set in environment
 
     # ------------------------------------------------------------------ #
-    # JWT Authentication
+    # JWT & Cookie Authentication
     # ------------------------------------------------------------------ #
     SECRET_KEY: str  # required
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    ACCESS_COOKIE_NAME: str = "nexusrag_access_token"
+    REFRESH_COOKIE_NAME: str = "nexusrag_refresh_token"
+    CSRF_COOKIE_NAME: str = "nexusrag_csrf_token"
+    CSRF_HEADER_NAME: str = "X-CSRF-Token"
+    CSRF_PROTECTION_ENABLED: bool = True
+
+    AUTH_COOKIE_DOMAIN: Optional[str] = None
+    AUTH_COOKIE_SAMESITE: str = "lax"
+    AUTH_COOKIE_SECURE: Optional[bool] = None
+    ACCESS_COOKIE_PATH: str = "/"
+    REFRESH_COOKIE_PATH: str = "/api/v1/auth"
+    SESSION_RETENTION_DAYS: int = 30
 
     # ------------------------------------------------------------------ #
     # Storage
@@ -208,6 +222,34 @@ class Settings(BaseSettings):
         if v not in allowed:
             raise ValueError(f"APP_ENV must be one of {allowed}, got '{v}'")
         return v
+
+    @field_validator("AUTH_COOKIE_SAMESITE")
+    @classmethod
+    def validate_cookie_samesite(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        allowed = {"lax", "strict", "none"}
+        if normalized not in allowed:
+            raise ValueError(
+                f"AUTH_COOKIE_SAMESITE must be one of {allowed}, got '{v}'"
+            )
+        return normalized
+
+    @field_validator("ALLOWED_CORS_ORIGINS")
+    @classmethod
+    def validate_cors_origins(cls, v: List[str]) -> List[str]:
+        cleaned = [origin.strip().rstrip("/") for origin in v if origin and origin.strip()]
+        if "*" in cleaned:
+            raise ValueError(
+                "Wildcard '*' is forbidden in ALLOWED_CORS_ORIGINS when credentialed cookies are enabled"
+            )
+        return cleaned
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Use Secure cookies in staging/production unless explicitly overridden."""
+        if self.AUTH_COOKIE_SECURE is not None:
+            return self.AUTH_COOKIE_SECURE
+        return self.APP_ENV in {"staging", "production"}
 
     @property
     def r2_effective_endpoint_url(self) -> Optional[str]:

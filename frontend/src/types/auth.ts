@@ -28,9 +28,13 @@ export interface WorkspaceMembersResponse {
 export interface AuthMeResponse {
   user: User;
   tenant: Tenant | null;
+  csrf_token?: string;
 }
 
-export interface TokenResponse {
-  access_token: string;
-  token_type: string;
+export interface CsrfResponse {
+  csrf_token: string;
+}
+
+export interface LogoutResponse {
+  detail: string;
 }

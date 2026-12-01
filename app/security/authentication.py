@@ -33,6 +33,9 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def create_access_token(
     subject: str,
     expires_delta: Optional[timedelta] = None,
+    *,
+    session_id: Optional[str] = None,
+    token_family_id: Optional[str] = None,
 ) -> str:
     """Create a signed JWT access token for a given subject (user id)."""
     settings = get_settings()
@@ -46,8 +49,13 @@ def create_access_token(
         "sub": str(subject),
         "iat": now,
         "exp": expire,
-        "jti": str(uuid.uuid4()),  # unique token ID for potential revocation
+        "jti": str(uuid.uuid4()),
     }
+    if session_id is not None:
+        to_encode["sid"] = str(session_id)
+    if token_family_id is not None:
+        to_encode["fid"] = str(token_family_id)
+
     encoded_jwt = jwt.encode(
         to_encode,
         settings.SECRET_KEY,
@@ -56,24 +64,47 @@ def create_access_token(
     return encoded_jwt
 
 
-def decode_access_token(token: str) -> Optional[str]:
+def decode_access_token_payload(
+    token: str,
+    *,
+    verify_exp: bool = True,
+) -> Optional[dict]:
     """
-    Decode and verify a JWT token.
-    Returns the subject (user id) string or None if invalid.
-    Never raises; returns None on any error.
+    Decode and verify a JWT token and enforce required claims (sub, iat, exp, jti).
+    Returns the payload dict or None if invalid.
     """
+    if not token:
+        return None
     settings = get_settings()
     try:
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
+            options={"verify_exp": verify_exp},
         )
-        sub: Optional[str] = payload.get("sub")
-        return sub
     except JWTError as exc:
         logger.debug("JWT decode error: %s", exc)
         return None
+
+    for claim in ("sub", "iat", "exp", "jti"):
+        if payload.get(claim) is None:
+            logger.debug("JWT missing required claim: %s", claim)
+            return None
+    return payload
+
+
+def decode_access_token(token: str) -> Optional[str]:
+    """
+    Decode and verify a JWT token.
+    Returns the subject (user id) string or None if invalid.
+    Never raises; returns None on any error.
+    """
+    payload = decode_access_token_payload(token, verify_exp=True)
+    if payload is None:
+        return None
+    sub = payload.get("sub")
+    return str(sub) if sub is not None else None
 
 
 def get_user_by_email(db: Session, email: str) -> Optional[User]:

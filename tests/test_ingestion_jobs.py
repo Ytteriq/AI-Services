@@ -55,7 +55,7 @@ def test_get_job_status(client: TestClient, job_setup):
 def test_get_job_requires_auth(client: TestClient, job_setup):
     _, _, _, job = job_setup
     response = client.get(f"/api/v1/ingestion-jobs/{job.id}")
-    assert response.status_code == 403
+    assert response.status_code == 401
 
 
 def test_get_nonexistent_job(client: TestClient, job_setup):

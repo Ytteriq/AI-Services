@@ -48,9 +48,32 @@ class UserLoginRequest(BaseModel):
     password: str
 
 
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+class AuthUserInfo(BaseModel):
+    id: str
+    email: str
+
+
+class AuthTenantInfo(BaseModel):
+    id: str
+    name: str
+    slug: Optional[str] = None
+    status: str
+    is_owner: bool
+    owner_id: Optional[str] = None
+
+
+class AuthSessionResponse(BaseModel):
+    user: AuthUserInfo
+    tenant: Optional[AuthTenantInfo] = None
+    csrf_token: Optional[str] = None
+
+
+class CsrfTokenResponse(BaseModel):
+    csrf_token: str
+
+
+class LogoutResponse(BaseModel):
+    detail: str
 
 
 class TenantCreateRequest(BaseModel):

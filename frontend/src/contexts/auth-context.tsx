@@ -10,12 +10,16 @@ import React, {
 import { useRouter, usePathname } from "next/navigation";
 import { Tenant, User } from "@/types/auth";
 import { authService } from "@/services/auth.service";
+import {
+  clearCsrfToken,
+  getErrorMessage,
+  registerUnauthorizedHandler,
+} from "@/services/api-client";
 import { toast } from "sonner";
 
 interface AuthContextType {
   user: User | null;
   tenant: Tenant | null;
-  token: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (email: string, pass: string) => Promise<void>;
@@ -25,7 +29,8 @@ interface AuthContextType {
     organizationName?: string
   ) => Promise<void>;
   createOrganization: (name: string, slug?: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
 
@@ -34,72 +39,64 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const router = useRouter();
   const pathname = usePathname();
 
   const refreshUser = useCallback(async () => {
-    const savedToken = localStorage.getItem("rag_auth_token");
-    if (!savedToken) {
-      setUser(null);
-      setTenant(null);
-      setToken(null);
-      setIsLoading(false);
-      return;
-    }
-    setToken(savedToken);
     try {
+      // apiClient automatically runs /auth/refresh once on 401 before failing.
       const data = await authService.getMe();
       setUser(data.user);
       setTenant(data.tenant);
     } catch {
-      localStorage.removeItem("rag_auth_token");
       setUser(null);
       setTenant(null);
-      setToken(null);
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setUser(null);
+      setTenant(null);
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     refreshUser();
   }, [refreshUser]);
 
-  // Route protection
+  // Route protection based on server-verified session state
   useEffect(() => {
     if (isLoading) return;
 
     const isAuthPage =
       pathname?.startsWith("/login") || pathname?.startsWith("/register");
 
-    if (!token && !isAuthPage) {
+    if (!user && !isAuthPage) {
       router.push("/login");
-    } else if (token && isAuthPage) {
+    } else if (user && isAuthPage) {
       router.push("/dashboard");
     }
-  }, [isLoading, token, pathname, router]);
+  }, [isLoading, user, pathname, router]);
 
   const login = async (email: string, pass: string) => {
     setIsLoading(true);
     try {
-      const tokenRes = await authService.login(email, pass);
-      localStorage.setItem("rag_auth_token", tokenRes.access_token);
-      setToken(tokenRes.access_token);
-      const me = await authService.getMe();
-      setUser(me.user);
-      setTenant(me.tenant);
+      const authRes = await authService.login(email, pass);
+      setUser(authRes.user);
+      setTenant(authRes.tenant);
       toast.success("Welcome back!", {
-        description: me.tenant
-          ? `Signed in to ${me.tenant.name}`
-          : `Signed in as ${me.user.email}`,
+        description: authRes.tenant
+          ? `Signed in to ${authRes.tenant.name}`
+          : `Signed in as ${authRes.user.email}`,
       });
       router.push("/dashboard");
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Failed to sign in. Please verify credentials.";
-      toast.error("Sign in failed", { description: msg });
+      toast.error("Sign in failed", { description: getErrorMessage(err) });
       throw err;
     } finally {
       setIsLoading(false);
@@ -113,23 +110,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ) => {
     setIsLoading(true);
     try {
-      const tokenRes = await authService.register(email, pass);
-      localStorage.setItem("rag_auth_token", tokenRes.access_token);
-      setToken(tokenRes.access_token);
+      const authRes = await authService.register(email, pass);
 
       if (organizationName?.trim()) {
         await authService.createTenant(organizationName.trim());
+        const me = await authService.getMe();
+        setUser(me.user);
+        setTenant(me.tenant);
+      } else {
+        setUser(authRes.user);
+        setTenant(authRes.tenant);
       }
 
-      const me = await authService.getMe();
-      setUser(me.user);
-      setTenant(me.tenant);
       toast.success("Account created successfully!");
       router.push("/dashboard");
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Registration failed.";
-      toast.error("Registration failed", { description: msg });
+      toast.error("Registration failed", { description: getErrorMessage(err) });
       throw err;
     } finally {
       setIsLoading(false);
@@ -142,20 +138,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refreshUser();
       toast.success("Organization created successfully!");
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Failed to create organization.";
-      toast.error("Error", { description: msg });
+      toast.error("Error", { description: getErrorMessage(err) });
       throw err;
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem("rag_auth_token");
-    setToken(null);
-    setUser(null);
-    setTenant(null);
-    toast.info("Logged out", { description: "You have been signed out." });
-    router.push("/login");
+  const logout = async () => {
+    try {
+      await authService.logout();
+      clearCsrfToken();
+      setUser(null);
+      setTenant(null);
+      toast.info("Logged out", { description: "You have been signed out." });
+      router.push("/login");
+    } catch (err: unknown) {
+      toast.error("Sign out failed", {
+        description: getErrorMessage(err),
+      });
+    }
+  };
+
+  const logoutAll = async () => {
+    try {
+      await authService.logoutAll();
+      clearCsrfToken();
+      setUser(null);
+      setTenant(null);
+      toast.info("Signed out everywhere", {
+        description: "All active sessions have been revoked.",
+      });
+      router.push("/login");
+    } catch (err: unknown) {
+      toast.error("Sign out failed", {
+        description: getErrorMessage(err),
+      });
+    }
   };
 
   return (
@@ -163,13 +180,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         tenant,
-        token,
         isLoading,
-        isAuthenticated: !!token && !!user,
+        isAuthenticated: !!user,
         login,
         register,
         createOrganization,
         logout,
+        logoutAll,
         refreshUser,
       }}
     >
@@ -185,4 +202,3 @@ export function useAuth() {
   }
   return context;
 }
-

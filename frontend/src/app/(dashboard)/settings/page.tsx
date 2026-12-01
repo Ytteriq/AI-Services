@@ -382,7 +382,9 @@ export default function SettingsPage() {
           </div>
           <div className="flex justify-between items-center py-2">
             <span className="text-slate-500 font-medium">Authentication:</span>
-            <Badge variant="outline">JWT Bearer Token (24h validity)</Badge>
+            <Badge variant="outline">
+              HttpOnly Cookie Session (15m access / 7d refresh rotation)
+            </Badge>
           </div>
         </CardContent>
       </Card>

@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.security.csrf import CSRFMiddleware
 
 logging.basicConfig(
     level=logging.INFO,
@@ -30,13 +31,17 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
     )
 
-    # CORS
+    # CSRF validation runs inside CORS so 403 error responses still receive CORS headers.
+    app.add_middleware(CSRFMiddleware)
+
+    # CORS (credentials enabled; wildcard '*' is forbidden by config validation)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.ALLOWED_CORS_ORIGINS,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept", "X-CSRF-Token", "X-Requested-With"],
+        expose_headers=[settings.CSRF_HEADER_NAME],
     )
 
     # Import and register routers
