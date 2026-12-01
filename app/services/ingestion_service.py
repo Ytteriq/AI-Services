@@ -260,8 +260,26 @@ def process_website_job(db: Session, job: IngestionJob) -> None:
         db.commit()
         return
 
-    # Run the crawl
-    crawl_result: CrawlResult = crawl_website(start_url, source_id, tenant_id)
+    # Load optional crawl configuration if stored
+    crawl_config = {}
+    try:
+        from app.services.local_storage import read_authorized_file
+        config_bytes = read_authorized_file(tenant_id, f"sources/{source_id}/crawl_config.json")
+        crawl_config = json.loads(config_bytes.decode("utf-8"))
+    except Exception:
+        pass
+
+    # Run the crawl with options
+    crawl_result: CrawlResult = crawl_website(
+        start_url=start_url,
+        source_id=source_id,
+        tenant_id=tenant_id,
+        max_pages=crawl_config.get("max_pages"),
+        max_depth=crawl_config.get("max_depth"),
+        include_subpages=crawl_config.get("include_subpages", True),
+        respect_robots_txt=crawl_config.get("respect_robots_txt", True),
+        crawl_entire_website=crawl_config.get("crawl_entire_website", False),
+    )
 
     # Check deletion again before writing
     if _is_source_being_deleted(db, source.id):
@@ -351,6 +369,31 @@ def process_website_job(db: Session, job: IngestionJob) -> None:
 
     db.flush()
 
+    # Aggregate extracted markdown across all completed pages
+    completed_markdowns = [
+        f"# {cp.title or cp.requested_url}\nSource URL: {cp.requested_url}\n\n{cp.markdown}"
+        for cp in crawl_result.pages
+        if cp.status == "completed" and cp.markdown
+    ]
+    extracted_path = None
+    if completed_markdowns:
+        combined_text = "\n\n---\n\n".join(completed_markdowns)
+        try:
+            if settings.R2_ENABLED:
+                from app.services import r2_storage
+                from app.services.storage_keys import get_extracted_markdown_key
+                extracted_path = get_extracted_markdown_key(tenant_id, source_id)
+                r2_storage.upload_text(
+                    key=extracted_path,
+                    text=combined_text,
+                    content_type="text/markdown; charset=utf-8",
+                    metadata={"source_id": source_id, "tenant_id": tenant_id},
+                )
+            else:
+                extracted_path = save_extracted_text(tenant_id, source_id, combined_text)
+        except Exception as exc:
+            logger.warning("Could not save aggregated extracted markdown for source %s: %s", source_id, exc)
+
     # Determine final status
     if crawl_result.total_pages_success == 0:
         error_msg = "Crawl completed but no pages were successfully processed."
@@ -362,7 +405,7 @@ def process_website_job(db: Session, job: IngestionJob) -> None:
             if crawl_result.status == "completed"
             else SourceStatus.COMPLETED  # partial crawl still counts as completed
         )
-        update_source_status(db, source, final_status)
+        update_source_status(db, source, final_status, extracted_path=extracted_path)
         mark_job_completed(db, job)
 
     db.commit()

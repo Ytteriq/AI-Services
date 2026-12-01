@@ -67,24 +67,22 @@ def get_current_tenant(
     db: Session = Depends(get_db),
 ) -> Tenant:
     """
-    Return the primary active tenant for the current user.
-    If the user belongs to multiple tenants, the owner/admin role is preferred.
-    Raises HTTP 403 if the user has no active tenant.
+    Return the primary active workspace for the current user.
+    Raises HTTP 403 if the user does not belong to any active workspace.
     """
     tenant = get_primary_tenant(db, current_user)
     if tenant is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not a member of any active tenant. Please contact your administrator.",
+            detail="You are not a member of any active workspace. Please contact your workspace owner.",
         )
     return tenant
 
 
-def require_kb_access(minimum_role: str = "member"):
+def require_kb_access():
     """
-    Dependency factory that returns a function verifying KB ownership.
-    Usage: kb: KnowledgeBase = Depends(require_kb_access("member"))
-    The kb_id must be a path parameter named `kb_id`.
+    Dependency factory verifying authenticated workspace membership for a KB path parameter (`kb_id`).
+    Usage: kb: KnowledgeBase = Depends(require_kb_access())
     """
     from app.models.knowledge_base import KnowledgeBase
 
@@ -93,6 +91,6 @@ def require_kb_access(minimum_role: str = "member"):
         current_user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> KnowledgeBase:
-        return get_authorized_knowledge_base(db, current_user, kb_id, minimum_role)
+        return get_authorized_knowledge_base(db, current_user, kb_id)
 
     return _inner

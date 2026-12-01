@@ -1,9 +1,16 @@
 """
-app/services/website_scraper.py – Website crawling service using Crawl4AI.
+app/services/website_scraper.py – High-performance, SSRF-protected website scraping and crawling service.
 
-Runs locally on the server (no paid API).
-Respects robots.txt, applies configurable limits, and deduplicates pages.
-Returns structured page results for persistence by the worker.
+Features:
+- Controlled internal-domain crawling with configurable depth and page limits.
+- SSRF protection: validates every URL and every redirect hop against forbidden IP ranges.
+- Content-type validation: skips binary, image, audio, and video files.
+- Robots.txt support using urllib.robotparser.
+- Sitemap.xml discovery.
+- Structured Markdown extraction: extracts title, hierarchical headings (#, ##, ###),
+  paragraphs, bullet lists, markdown tables, and key links.
+- Cleans away navigation menus, footers, headers, advertisements, scripts, and styles.
+- Resilient async HTTPX implementation with timeout and crawl duration bounds.
 """
 
 from __future__ import annotations
@@ -11,21 +18,39 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
-import tempfile
+import re
 import time
+import urllib.robotparser
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlparse, urlunparse
+import xml.etree.ElementTree as ET
 
-os.environ.setdefault("CRAWL4_AI_BASE_DIRECTORY", tempfile.gettempdir())
+import httpx
+from bs4 import BeautifulSoup, Tag
 
 from app.config import get_settings
-from app.security.url_validation import URLValidationError, validate_redirect_url
+from app.security.url_validation import URLValidationError, validate_redirect_url, validate_url
 
 logger = logging.getLogger(__name__)
+
+# Permitted HTML / text mime types
+ALLOWED_CONTENT_TYPES = (
+    "text/html",
+    "application/xhtml+xml",
+    "text/plain",
+)
+
+# Common binary / media extensions to skip immediately
+BINARY_EXTENSIONS = (
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
+    ".pdf", ".zip", ".tar", ".gz", ".rar", ".7z",
+    ".mp3", ".mp4", ".wav", ".avi", ".mov", ".wmv",
+    ".exe", ".dmg", ".iso", ".bin", ".apk",
+    ".css", ".js", ".json", ".xml",
+)
 
 
 @dataclass
@@ -37,7 +62,7 @@ class CrawledPage:
     markdown: str = ""
     content_hash: str = ""
     crawled_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    status: str = "completed"  # completed | failed | skipped
+    status: str = "completed"  # completed | failed | skipped | empty
     error_message: Optional[str] = None
 
 
@@ -46,7 +71,7 @@ class CrawlResult:
     source_id: str
     tenant_id: str
     start_url: str
-    pages: list[CrawledPage] = field(default_factory=list)
+    pages: List[CrawledPage] = field(default_factory=list)
     total_pages_attempted: int = 0
     total_pages_success: int = 0
     total_pages_failed: int = 0
@@ -56,328 +81,406 @@ class CrawlResult:
     error_message: Optional[str] = None
 
 
-def _normalize_url(url: str) -> str:
-    """Normalise a URL: lowercase scheme+host, strip fragment, sort query (not sorted here for simplicity)."""
+def normalize_url(url: str) -> str:
+    """Normalise URL: lowercase scheme and host, strip fragments and trailing slashes."""
     try:
         p = urlparse(url)
-        normalised = urlunparse(
-            (p.scheme.lower(), p.netloc.lower(), p.path, p.params, p.query, "")
+        path = p.path.rstrip("/") if p.path != "/" else "/"
+        return urlunparse(
+            (p.scheme.lower(), p.netloc.lower(), path, p.params, p.query, "")
         )
-        return normalised
     except Exception:
-        return url
+        return url.strip()
 
 
-def _compute_hash(text: str) -> str:
+def compute_content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _same_domain(url: str, base_url: str) -> bool:
-    """Check if url is on the same domain as base_url."""
+def is_same_domain(url: str, base_url: str) -> bool:
+    """Verify that url belongs to the exact same host/domain as base_url."""
     try:
-        return urlparse(url).netloc.lower() == urlparse(base_url).netloc.lower()
+        p1 = urlparse(url)
+        p2 = urlparse(base_url)
+        return p1.netloc.lower() == p2.netloc.lower()
     except Exception:
         return False
+
+
+def is_subpath(url: str, base_url: str) -> bool:
+    """Verify that url is a child path under base_url."""
+    try:
+        p1 = urlparse(url)
+        p2 = urlparse(base_url)
+        if p1.netloc.lower() != p2.netloc.lower():
+            return False
+        base_path = p2.path.rstrip("/")
+        if not base_path or base_path == "/":
+            return True
+        return p1.path.startswith(base_path)
+    except Exception:
+        return False
+
+
+async def fetch_robots_parser(
+    start_url: str,
+    client: httpx.AsyncClient,
+    timeout: float,
+) -> Optional[urllib.robotparser.RobotFileParser]:
+    """Fetch and parse robots.txt if available."""
+    try:
+        p = urlparse(start_url)
+        robots_url = f"{p.scheme}://{p.netloc}/robots.txt"
+        safe_robots_url = validate_redirect_url(robots_url)
+        resp = await client.get(safe_robots_url, timeout=timeout)
+        if resp.status_code == 200 and resp.text:
+            rp = urllib.robotparser.RobotFileParser()
+            rp.parse(resp.text.splitlines())
+            return rp
+    except Exception as exc:
+        logger.debug("Robots.txt check skipped for %s: %s", start_url, exc)
+    return None
+
+
+async def discover_sitemap_urls(
+    start_url: str,
+    client: httpx.AsyncClient,
+    timeout: float,
+) -> List[str]:
+    """Attempt to discover internal URLs from sitemap.xml."""
+    discovered: List[str] = []
+    try:
+        p = urlparse(start_url)
+        sitemap_url = f"{p.scheme}://{p.netloc}/sitemap.xml"
+        safe_sitemap_url = validate_redirect_url(sitemap_url)
+        resp = await client.get(safe_sitemap_url, timeout=timeout)
+        if resp.status_code == 200 and "xml" in resp.headers.get("content-type", "").lower():
+            root = ET.fromstring(resp.content)
+            # Standard XML sitemap namespaces
+            for elem in root.iter():
+                if elem.tag.endswith("loc") and elem.text:
+                    loc = elem.text.strip()
+                    if is_same_domain(loc, start_url):
+                        discovered.append(loc)
+    except Exception as exc:
+        logger.debug("Sitemap discovery skipped for %s: %s", start_url, exc)
+    return discovered
+
+
+def html_to_structured_markdown(html_content: str, base_url: str) -> Tuple[str, str, List[str]]:
+    """
+    Parse HTML with BeautifulSoup into clean, structured Markdown.
+    Extracts:
+    - Page Title
+    - Structured Markdown (Headings, Paragraphs, Lists, Tables)
+    - Extracted internal links
+    """
+    soup = BeautifulSoup(html_content, "html.parser")
+
+    # 1. Remove non-content and layout tags
+    for tag in soup(
+        [
+            "script",
+            "style",
+            "nav",
+            "footer",
+            "header",
+            "aside",
+            "noscript",
+            "iframe",
+            "svg",
+            "form",
+            "button",
+            "input",
+            "select",
+            "dialog",
+        ]
+    ):
+        tag.decompose()
+
+    # 2. Extract Title
+    title = ""
+    og_title = soup.find("meta", property="og:title")
+    if og_title and og_title.get("content"):
+        title = str(og_title["content"]).strip()
+    elif soup.title and soup.title.string:
+        title = soup.title.string.strip()
+    elif soup.find("h1"):
+        title = soup.find("h1").get_text(strip=True)
+
+    # 3. Discover links before destroying the tree
+    links: List[str] = []
+    for a in soup.find_all("a", href=True):
+        raw_href = a["href"].strip()
+        if not raw_href or raw_href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        abs_link = urljoin(base_url, raw_href)
+        links.append(abs_link)
+
+    # 4. Scope content extraction to main content containers if present
+    content_root: Tag = (
+        soup.find("main")
+        or soup.find("article")
+        or soup.find("div", class_=re.compile(r"(content|main|article|body)", re.I))
+        or soup.body
+        or soup
+    )
+
+    lines: List[str] = []
+
+    # 5. Extract structured text preserving hierarchy
+    for elem in content_root.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "table", "blockquote"]):
+        tag_name = elem.name
+
+        if tag_name in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            level = int(tag_name[1])
+            prefix = "#" * level
+            text = elem.get_text(strip=True)
+            if text:
+                lines.append(f"{prefix} {text}")
+
+        elif tag_name == "p":
+            text = elem.get_text(strip=True)
+            if text:
+                lines.append(text)
+
+        elif tag_name in ("ul", "ol"):
+            for li in elem.find_all("li", recursive=False):
+                li_text = li.get_text(strip=True)
+                if li_text:
+                    lines.append(f"- {li_text}")
+
+        elif tag_name == "blockquote":
+            b_text = elem.get_text(strip=True)
+            if b_text:
+                lines.append(f"> {b_text}")
+
+        elif tag_name == "table":
+            # Convert table to clean Markdown table
+            rows = elem.find_all("tr")
+            if rows:
+                table_lines = []
+                headers_found = False
+                for row_idx, tr in enumerate(rows):
+                    cells = tr.find_all(["th", "td"])
+                    cell_texts = [c.get_text(strip=True).replace("|", "/") for c in cells]
+                    if not any(cell_texts):
+                        continue
+                    table_lines.append("| " + " | ".join(cell_texts) + " |")
+                    if row_idx == 0 and tr.find("th"):
+                        table_lines.append("| " + " | ".join(["---"] * len(cell_texts)) + " |")
+                        headers_found = True
+
+                if table_lines and not headers_found and len(rows) > 1:
+                    first_cell_count = len(rows[0].find_all(["th", "td"]))
+                    table_lines.insert(1, "| " + " | ".join(["---"] * first_cell_count) + " |")
+
+                if table_lines:
+                    lines.append("\n".join(table_lines))
+
+    # Fallback to general text extraction if structure tags were sparse
+    if not lines:
+        raw_text = content_root.get_text(separator="\n", strip=True)
+        lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+
+    markdown_text = "\n\n".join(lines).strip()
+    return title, markdown_text, links
+
+
+async def fetch_page_safely(
+    url: str,
+    client: httpx.AsyncClient,
+    max_redirects: int = 5,
+    max_size_bytes: int = 5 * 1024 * 1024,
+) -> Tuple[str, str, str]:
+    """
+    Safely fetch a webpage with strict hop-by-hop SSRF validation.
+    Returns:
+        Tuple of (html_content, final_url, content_type)
+    Raises:
+        URLValidationError on any SSRF or redirect violation.
+        httpx.HTTPError on network failures.
+    """
+    current_url = url
+    redirect_count = 0
+
+    while True:
+        # 1. Re-validate URL and resolve DNS before every hop
+        validated_url = validate_redirect_url(current_url)
+
+        # 2. Fetch with manual redirect following
+        resp = await client.get(validated_url)
+
+        # 3. Handle redirects securely
+        if resp.is_redirect:
+            redirect_count += 1
+            if redirect_count > max_redirects:
+                raise URLValidationError("Too many redirects (exceeded maximum of 5).")
+
+            location = resp.headers.get("location")
+            if not location:
+                raise URLValidationError("Redirect response missing Location header.")
+
+            # Resolve relative redirect to absolute URL
+            current_url = urljoin(current_url, location)
+            continue
+
+        # 4. Check status code
+        resp.raise_for_status()
+
+        # 5. Check Content-Type
+        content_type = resp.headers.get("content-type", "").lower()
+        if not any(ct in content_type for ct in ALLOWED_CONTENT_TYPES):
+            raise URLValidationError(
+                f"Unsupported content type '{content_type}'. Only HTML and text can be ingested."
+            )
+
+        # 6. Check response length
+        content = resp.text
+        if len(resp.content) > max_size_bytes:
+            content = content[: max_size_bytes // 2]
+            logger.warning("Truncated oversized page: %s", current_url)
+
+        return content, str(resp.url), content_type
 
 
 async def _crawl_async(
     start_url: str,
     source_id: str,
     tenant_id: str,
+    max_pages: Optional[int] = None,
+    max_depth: Optional[int] = None,
+    include_subpages: bool = True,
+    respect_robots_txt: bool = True,
+    crawl_entire_website: bool = False,
 ) -> CrawlResult:
     """
-    Async crawler: attempts Crawl4AI first, and falls back to an HTTPX/BeautifulSoup
-    crawler if browser launch fails, times out, or encounters environment errors.
+    Execute controlled, SSRF-safe crawling of a website.
     """
     settings = get_settings()
+
+    # Enforce strict system-wide bounds (default 7 pages, default depth 2, hard max cap)
+    system_max_pages = min(getattr(settings, "MAX_WEBSITE_PAGES", 7), 7)
+    system_max_depth = min(getattr(settings, "MAX_CRAWL_DEPTH", 2), 2)
+
+    if max_pages is not None:
+        effective_max_pages = min(max(int(max_pages), 1), system_max_pages)
+    else:
+        effective_max_pages = system_max_pages if crawl_entire_website else 1
+
+    if max_depth is not None:
+        effective_max_depth = min(max(int(max_depth), 0), system_max_depth)
+    else:
+        effective_max_depth = system_max_depth if crawl_entire_website else 0
+
     result = CrawlResult(
         source_id=source_id,
         tenant_id=tenant_id,
         start_url=start_url,
     )
 
-    seen_urls: set[str] = set()
-    queue: list[tuple[str, int]] = [(start_url, 0)]  # (url, depth)
-    start_ts = time.monotonic()
-
-    # Attempt 1: Crawl4AI (headless browser)
+    # Initial URL validation
     try:
-        from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode
-        from crawl4ai.content_filter_strategy import PruningContentFilter
-        from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
+        norm_start_url = validate_url(start_url)
+    except URLValidationError as exc:
+        result.status = "failed"
+        result.error_message = f"Invalid start URL: {exc}"
+        return result
 
-        browser_config = BrowserConfig(
-            headless=True,
-            verbose=False,
-        )
-
-        run_config = CrawlerRunConfig(
-            cache_mode=CacheMode.BYPASS,
-            page_timeout=settings.PAGE_TIMEOUT_SECONDS * 1000,
-            markdown_generator=DefaultMarkdownGenerator(
-                content_filter=PruningContentFilter(threshold=0.48, threshold_type="fixed"),
-            ),
-            excluded_tags=["nav", "footer", "header", "aside", "script", "style"],
-            exclude_social_media_links=True,
-            remove_overlay_elements=True,
-        )
-
-        async with AsyncWebCrawler(config=browser_config) as crawler:
-            while queue and len(result.pages) < settings.MAX_WEBSITE_PAGES:
-                elapsed = time.monotonic() - start_ts
-                if elapsed > settings.MAX_CRAWL_DURATION_SECONDS:
-                    logger.warning(
-                        "Crawl duration limit reached for source %s after %.1fs",
-                        source_id,
-                        elapsed,
-                    )
-                    result.status = "partial"
-                    break
-
-                url, depth = queue.pop(0)
-                norm_url = _normalize_url(url)
-
-                if norm_url in seen_urls:
-                    result.total_pages_skipped += 1
-                    continue
-
-                try:
-                    validated_url = validate_redirect_url(url)
-                except URLValidationError as exc:
-                    logger.warning("Skipping URL %s: %s", url, exc)
-                    page = CrawledPage(
-                        requested_url=url,
-                        final_url=url,
-                        status="skipped",
-                        error_message=str(exc),
-                    )
-                    result.pages.append(page)
-                    result.total_pages_skipped += 1
-                    seen_urls.add(norm_url)
-                    continue
-
-                seen_urls.add(norm_url)
-                result.total_pages_attempted += 1
-
-                try:
-                    crawl_response = await crawler.arun(url=validated_url, config=run_config)
-                except Exception as exc:
-                    logger.warning("Failed to crawl %s with Crawl4AI: %s", url, exc)
-                    page = CrawledPage(
-                        requested_url=url,
-                        final_url=url,
-                        status="failed",
-                        error_message=str(exc)[:500],
-                    )
-                    result.pages.append(page)
-                    result.total_pages_failed += 1
-                    continue
-
-                if not crawl_response.success:
-                    page = CrawledPage(
-                        requested_url=url,
-                        final_url=url,
-                        status="failed",
-                        error_message=f"Crawl returned error for {url}",
-                    )
-                    result.pages.append(page)
-                    result.total_pages_failed += 1
-                    continue
-
-                markdown_content = ""
-                if crawl_response.markdown:
-                    if hasattr(crawl_response.markdown, "fit_markdown"):
-                        markdown_content = crawl_response.markdown.fit_markdown or ""
-                    elif isinstance(crawl_response.markdown, str):
-                        markdown_content = crawl_response.markdown
-
-                if len(markdown_content.encode("utf-8")) > settings.max_page_response_size_bytes:
-                    markdown_content = markdown_content[: settings.max_page_response_size_bytes // 2]
-                    logger.warning("Truncated large page: %s", url)
-
-                title = ""
-                if crawl_response.metadata:
-                    title = crawl_response.metadata.get("title", "") or ""
-
-                final_url = getattr(crawl_response, "url", url) or url
-                content_hash = _compute_hash(markdown_content) if markdown_content else ""
-
-                page = CrawledPage(
-                    requested_url=url,
-                    final_url=str(final_url),
-                    title=str(title)[:500],
-                    markdown=markdown_content,
-                    content_hash=content_hash,
-                    status="completed" if markdown_content else "empty",
-                )
-                result.pages.append(page)
-                result.total_pages_success += 1
-
-                if depth < settings.MAX_CRAWL_DEPTH:
-                    links = _extract_links(crawl_response, start_url)
-                    for link in links:
-                        link_norm = _normalize_url(link)
-                        if link_norm not in seen_urls and _same_domain(link, start_url):
-                            queue.append((link, depth + 1))
-
-    except Exception as exc:
-        logger.info("Crawl4AI not available or failed (%s); falling back to HTTPX crawler", exc)
-
-    # Attempt 2: If Crawl4AI produced 0 successful pages, use HTTPX + BeautifulSoup fallback
-    if result.total_pages_success == 0:
-        logger.info("Executing resilient HTTPX crawler fallback for %s", start_url)
-        queue = [(start_url, 0)]
-        seen_urls = set()
-        result.pages.clear()
-        result.total_pages_attempted = 0
-        result.total_pages_failed = 0
-        result.total_pages_skipped = 0
-        result = await _crawl_with_httpx(
-            start_url=start_url,
-            queue=queue,
-            seen_urls=seen_urls,
-            result=result,
-            settings=settings,
-            start_ts=start_ts,
-        )
-
-    result.duration_seconds = time.monotonic() - start_ts
-    if result.status != "partial":
-        result.status = "completed" if result.total_pages_failed == 0 else "partial"
-
-    logger.info(
-        "Crawl finished: source=%s pages=%d success=%d failed=%d skipped=%d duration=%.1fs",
-        source_id,
-        result.total_pages_attempted,
-        result.total_pages_success,
-        result.total_pages_failed,
-        result.total_pages_skipped,
-        result.duration_seconds,
-    )
-    return result
-
-
-async def _crawl_with_httpx(
-    start_url: str,
-    queue: list[tuple[str, int]],
-    seen_urls: set[str],
-    result: CrawlResult,
-    settings,
-    start_ts: float,
-) -> CrawlResult:
-    """Fast, lightweight HTTPX + BeautifulSoup scraper fallback."""
-    import httpx
-    from bs4 import BeautifulSoup
+    start_ts = time.monotonic()
+    timeout = float(getattr(settings, "PAGE_TIMEOUT_SECONDS", 25))
+    max_crawl_duration = float(getattr(settings, "MAX_CRAWL_DURATION_SECONDS", 300))
 
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 (NexusRAG-Bot/1.0)"
         ),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
     }
 
-    timeout = float(getattr(settings, "PAGE_TIMEOUT_SECONDS", 15))
+    seen_urls: Set[str] = set()
+    queue: List[Tuple[str, int]] = [(norm_start_url, 0)]  # (url, depth)
 
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
-        while queue and len(result.pages) < settings.MAX_WEBSITE_PAGES:
+    # Configure HTTP client with disabled auto-redirects so we validate every redirect hop
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=headers) as client:
+        # 1. Fetch robots.txt if enabled
+        robots_parser: Optional[urllib.robotparser.RobotFileParser] = None
+        if respect_robots_txt:
+            robots_parser = await fetch_robots_parser(norm_start_url, client, timeout)
+
+        # 2. Sitemap discovery if entire website crawl is permitted and depth allows
+        if crawl_entire_website and effective_max_pages > 1 and effective_max_depth >= 1:
+            sitemap_links = await discover_sitemap_urls(norm_start_url, client, timeout)
+            for slink in sitemap_links:
+                norm_s = normalize_url(slink)
+                if norm_s not in seen_urls:
+                    queue.append((slink, 1))
+
+        # 3. Main Crawl Queue Loop
+        while queue and len(result.pages) < effective_max_pages:
             elapsed = time.monotonic() - start_ts
-            if elapsed > settings.MAX_CRAWL_DURATION_SECONDS:
+            if elapsed > max_crawl_duration:
+                logger.warning(
+                    "Crawl duration limit reached for source %s after %.1fs",
+                    source_id,
+                    elapsed,
+                )
                 result.status = "partial"
                 break
 
             url, depth = queue.pop(0)
-            norm_url = _normalize_url(url)
-            if norm_url in seen_urls:
-                result.total_pages_skipped += 1
+
+            # Strict depth bound: never crawl any URL at depth greater than effective_max_depth
+            if depth > effective_max_depth:
                 continue
 
-            try:
-                validated_url = validate_redirect_url(url)
-            except URLValidationError as exc:
+            norm_url = normalize_url(url)
+
+            if norm_url in seen_urls:
+                continue
+
+            # Check binary extensions to avoid unnecessary HTTP requests
+            parsed_path = urlparse(url).path.lower()
+            if any(parsed_path.endswith(ext) for ext in BINARY_EXTENSIONS):
+                seen_urls.add(norm_url)
+                continue
+
+            # Check robots.txt permissions
+            if robots_parser is not None and not robots_parser.can_fetch("*", url):
+                seen_urls.add(norm_url)
                 result.pages.append(
                     CrawledPage(
                         requested_url=url,
                         final_url=url,
                         status="skipped",
-                        error_message=str(exc),
+                        error_message="Disallowed by robots.txt directive.",
                     )
                 )
                 result.total_pages_skipped += 1
-                seen_urls.add(norm_url)
                 continue
 
             seen_urls.add(norm_url)
             result.total_pages_attempted += 1
 
+            # Fetch page safely
             try:
-                resp = await client.get(validated_url)
-                if resp.status_code >= 400:
-                    result.pages.append(
-                        CrawledPage(
-                            requested_url=url,
-                            final_url=str(resp.url),
-                            status="failed",
-                            error_message=f"HTTP status {resp.status_code}",
-                        )
+                html_body, final_url, _ = await fetch_page_safely(url=url, client=client)
+            except URLValidationError as exc:
+                logger.warning("SSRF or validation error for URL %s: %s", url, exc)
+                result.pages.append(
+                    CrawledPage(
+                        requested_url=url,
+                        final_url=url,
+                        status="skipped",
+                        error_message=f"Security check failed: {exc}",
                     )
-                    result.total_pages_failed += 1
-                    continue
-
-                soup = BeautifulSoup(resp.text, "html.parser")
-                for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe", "svg"]):
-                    tag.decompose()
-
-                title = ""
-                if soup.title and soup.title.string:
-                    title = soup.title.string.strip()
-                elif soup.find("h1"):
-                    title = soup.find("h1").get_text(strip=True)
-
-                body = soup.find("main") or soup.find("article") or soup.body or soup
-                lines: list[str] = []
-                for elem in body.find_all(["h1", "h2", "h3", "h4", "p", "li", "tr"]):
-                    text = elem.get_text(strip=True)
-                    if text:
-                        if elem.name == "h1":
-                            lines.append(f"# {text}")
-                        elif elem.name == "h2":
-                            lines.append(f"## {text}")
-                        elif elem.name == "h3":
-                            lines.append(f"### {text}")
-                        elif elem.name == "li":
-                            lines.append(f"- {text}")
-                        else:
-                            lines.append(text)
-
-                markdown_content = "\n\n".join(lines) if lines else body.get_text(separator="\n", strip=True)
-
-                if len(markdown_content.encode("utf-8")) > settings.max_page_response_size_bytes:
-                    markdown_content = markdown_content[: settings.max_page_response_size_bytes // 2]
-
-                content_hash = _compute_hash(markdown_content) if markdown_content else ""
-
-                page = CrawledPage(
-                    requested_url=url,
-                    final_url=str(resp.url),
-                    title=str(title)[:500] if title else "Web Page",
-                    markdown=markdown_content,
-                    content_hash=content_hash,
-                    status="completed" if markdown_content else "empty",
                 )
-                result.pages.append(page)
-                result.total_pages_success += 1
-
-                if depth < settings.MAX_CRAWL_DEPTH:
-                    for a in soup.find_all("a", href=True):
-                        href = a["href"].strip()
-                        abs_link = urljoin(str(resp.url), href)
-                        link_norm = _normalize_url(abs_link)
-                        if link_norm not in seen_urls and _same_domain(abs_link, start_url):
-                            queue.append((abs_link, depth + 1))
-
+                result.total_pages_skipped += 1
+                continue
             except Exception as exc:
-                logger.warning("HTTPX crawl failed for %s: %s", url, exc)
+                logger.warning("Failed to fetch %s: %s", url, exc)
                 result.pages.append(
                     CrawledPage(
                         requested_url=url,
@@ -387,54 +490,121 @@ async def _crawl_with_httpx(
                     )
                 )
                 result.total_pages_failed += 1
+                continue
 
+            # Extract structured markdown & internal links
+            try:
+                title, markdown_content, extracted_links = html_to_structured_markdown(
+                    html_content=html_body,
+                    base_url=final_url,
+                )
+            except Exception as exc:
+                logger.warning("HTML parsing error for %s: %s", url, exc)
+                result.pages.append(
+                    CrawledPage(
+                        requested_url=url,
+                        final_url=final_url,
+                        status="failed",
+                        error_message=f"Content parsing error: {exc}",
+                    )
+                )
+                result.total_pages_failed += 1
+                continue
+
+            if not markdown_content.strip():
+                result.pages.append(
+                    CrawledPage(
+                        requested_url=url,
+                        final_url=final_url,
+                        title=title or "Empty Webpage",
+                        status="empty",
+                        error_message="Page contained no readable text content.",
+                    )
+                )
+                result.total_pages_failed += 1
+                continue
+
+            content_hash = compute_content_hash(markdown_content)
+
+            page = CrawledPage(
+                requested_url=url,
+                final_url=final_url,
+                title=title[:500] if title else "Web Page",
+                markdown=markdown_content,
+                content_hash=content_hash,
+                status="completed",
+            )
+            result.pages.append(page)
+            result.total_pages_success += 1
+
+            # Discover and enqueue child links strictly within depth and page limits
+            # Depth 0 (start URL) -> enqueues children at depth 1
+            # Depth 1 -> enqueues children at depth 2
+            # Depth 2 -> stops discovering (pages at depth 3+ are never queued or crawled)
+            if (
+                len(result.pages) < effective_max_pages
+                and (crawl_entire_website or include_subpages)
+                and depth < effective_max_depth
+            ):
+                for link in extracted_links:
+                    norm_link = normalize_url(link)
+                    if norm_link in seen_urls:
+                        continue
+                    if not is_same_domain(link, start_url):
+                        continue
+                    if not include_subpages and not is_subpath(link, start_url):
+                        continue
+                    queue.append((link, depth + 1))
+
+    result.duration_seconds = time.monotonic() - start_ts
+    if result.status != "partial":
+        result.status = "completed" if result.total_pages_success > 0 else "failed"
+
+    logger.info(
+        "Crawl completed for %s: success=%d, failed=%d, skipped=%d, duration=%.2fs",
+        start_url,
+        result.total_pages_success,
+        result.total_pages_failed,
+        result.total_pages_skipped,
+        result.duration_seconds,
+    )
     return result
-
-
-def _extract_links(crawl_response, base_url: str) -> list[str]:
-    """Extract internal links from a crawl response."""
-    links = []
-    try:
-        internal = getattr(crawl_response, "links", {})
-        if isinstance(internal, dict):
-            for link_list in internal.values():
-                if isinstance(link_list, list):
-                    for link_obj in link_list:
-                        href = ""
-                        if isinstance(link_obj, dict):
-                            href = link_obj.get("href", "") or ""
-                        elif isinstance(link_obj, str):
-                            href = link_obj
-
-                        if href and href.startswith("http"):
-                            links.append(href)
-                        elif href and href.startswith("/"):
-                            links.append(urljoin(base_url, href))
-    except Exception as exc:
-        logger.debug("Link extraction error: %s", exc)
-    return links
 
 
 def crawl_website(
     start_url: str,
     source_id: str,
     tenant_id: str,
+    max_pages: Optional[int] = None,
+    max_depth: Optional[int] = None,
+    include_subpages: bool = True,
+    respect_robots_txt: bool = True,
+    crawl_entire_website: bool = False,
 ) -> CrawlResult:
     """
-    Synchronous entry point for the website scraper.
-    Runs the async crawler in an event loop.
+    Synchronous entry point for website crawler.
+    Runs async crawler loop safely.
     """
     try:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
             return loop.run_until_complete(
-                _crawl_async(start_url, source_id, tenant_id)
+                _crawl_async(
+                    start_url=start_url,
+                    source_id=source_id,
+                    tenant_id=tenant_id,
+                    max_pages=max_pages,
+                    max_depth=max_depth,
+                    include_subpages=include_subpages,
+                    respect_robots_txt=respect_robots_txt,
+                    crawl_entire_website=crawl_entire_website,
+                )
             )
         finally:
             loop.close()
     except Exception as exc:
-        logger.exception("Crawl failed for %s: %s", start_url, exc)
+        logger.exception("Crawl execution failed for %s: %s", start_url, exc)
         return CrawlResult(
             source_id=source_id,
             tenant_id=tenant_id,

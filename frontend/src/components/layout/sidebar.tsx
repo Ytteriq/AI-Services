@@ -9,6 +9,7 @@ import {
   FolderKanban,
   MessageSquare,
   MessagesSquare,
+  Globe,
   Cpu,
   BarChart3,
   Clock,
@@ -70,6 +71,11 @@ const navSections: NavSection[] = [
         title: "Conversations",
         href: "/conversations",
         icon: MessagesSquare,
+      },
+      {
+        title: "Website Integration",
+        href: "/widget",
+        icon: Globe,
       },
     ],
   },
@@ -146,7 +152,7 @@ export function Sidebar({ className }: { className?: string }) {
             </p>
           </div>
           <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300 uppercase">
-            {tenant?.role || "Active"}
+            {tenant?.is_owner ? "Owner" : "Active"}
           </span>
         </div>
       </div>
@@ -201,8 +207,8 @@ export function Sidebar({ className }: { className?: string }) {
               <p className="truncate text-xs font-medium text-white">
                 {user?.email || "User"}
               </p>
-              <p className="text-[10px] text-slate-400 capitalize">
-                {tenant?.role || "Member"}
+              <p className="text-[10px] text-slate-400">
+                {tenant?.is_owner ? "Workspace Owner" : "Workspace User"}
               </p>
             </div>
           </div>

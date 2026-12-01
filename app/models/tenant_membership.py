@@ -1,11 +1,11 @@
-"""app/models/tenant_membership.py – Links users to tenants with a role."""
+"""app/models/tenant_membership.py – Links users to workspaces (tenants) under a single-role model."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Enum, ForeignKey, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,11 +30,6 @@ class TenantMembership(Base):
         primary_key=True,
         nullable=False,
     )
-    role: Mapped[str] = mapped_column(
-        Enum("owner", "admin", "member", name="membership_role"),
-        nullable=False,
-        default="member",
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -47,4 +42,4 @@ class TenantMembership(Base):
     user: Mapped["User"] = relationship("User", back_populates="memberships")  # type: ignore[name-defined]  # noqa: F821
 
     def __repr__(self) -> str:
-        return f"<TenantMembership tenant={self.tenant_id} user={self.user_id} role={self.role!r}>"
+        return f"<TenantMembership tenant={self.tenant_id} user={self.user_id}>"

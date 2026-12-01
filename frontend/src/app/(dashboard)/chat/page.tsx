@@ -10,11 +10,8 @@ import {
   User as UserIcon,
   Copy,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Layers,
-  FileText,
   AlertCircle,
   RotateCcw,
   SlidersHorizontal,
@@ -25,18 +22,18 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { chatService } from "@/services/chat.service";
 import { kbService } from "@/services/kb.service";
-import { ChatMessage, RAGSourceReference } from "@/types/chat";
+import { ChatMessage } from "@/types/chat";
 import { KnowledgeBase } from "@/types/kb";
 import { toast } from "sonner";
 
 export default function ChatPlaygroundPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [inputQuestion, setInputQuestion] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [selectedKbId, setSelectedKbId] = useState<string>("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -77,8 +74,13 @@ export default function ChatPlaygroundPage() {
     try {
       const response = await chatService.askQuestion(
         query,
-        selectedKbId || undefined
+        selectedKbId || undefined,
+        sessionId || undefined
       );
+
+      if (response.session_id) {
+        setSessionId(response.session_id);
+      }
 
       const assistantMessageId = `assistant-${Date.now()}`;
       const assistantMessage: ChatMessage = {
@@ -117,13 +119,6 @@ export default function ChatPlaygroundPage() {
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
     toast.success("Copied to clipboard");
-  };
-
-  const toggleSourceExpand = (id: string) => {
-    setExpandedSources((prev) => ({
-      ...prev,
-      [id]: !prev[id],
-    }));
   };
 
   const handleSuggestionClick = (suggestion: string) => {
@@ -169,7 +164,11 @@ export default function ChatPlaygroundPage() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setMessages([])}
+              onClick={() => {
+                setMessages([]);
+                setSessionId(null);
+                toast.info("Cleared conversation session");
+              }}
               className="h-8 text-xs text-slate-500 hover:text-slate-900"
               title="Clear conversation"
             >
@@ -289,60 +288,6 @@ export default function ChatPlaygroundPage() {
                             </>
                           )}
                         </button>
-                      </div>
-                    )}
-
-                    {/* Sources Collapsible Drawer */}
-                    {msg.sources && msg.sources.length > 0 && (
-                      <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2 w-full text-xs">
-                        <button
-                          type="button"
-                          onClick={() => toggleSourceExpand(msg.id)}
-                          className="flex items-center justify-between w-full text-[11px] font-semibold text-slate-700 hover:text-indigo-600"
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <FileText className="h-3.5 w-3.5 text-indigo-500" />
-                            Attributed Sources ({msg.sources.length})
-                          </span>
-                          {expandedSources[msg.id] ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-
-                        {expandedSources[msg.id] && (
-                          <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                            {msg.sources.map((src, i) => (
-                              <div
-                                key={i}
-                                className="rounded-lg bg-slate-50 p-2 text-[11px] space-y-1"
-                              >
-                                <div className="flex items-center justify-between">
-                                  <span className="font-semibold text-slate-900 truncate max-w-xs">
-                                    {src.filename || "Knowledge Document"}
-                                  </span>
-                                  {src.relevance_score !== null && (
-                                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 font-mono">
-                                      Score: {src.relevance_score}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex gap-2 text-[10px] text-slate-500">
-                                  {src.page_number && <span>Page {src.page_number}</span>}
-                                  {src.chunk_index !== null && (
-                                    <span>Chunk #{src.chunk_index}</span>
-                                  )}
-                                </div>
-                                {src.snippet && (
-                                  <p className="text-[10px] italic text-slate-600 border-l-2 border-indigo-400 pl-2 mt-1">
-                                    &ldquo;{src.snippet}&rdquo;
-                                  </p>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>

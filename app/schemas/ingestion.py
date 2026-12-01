@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class JobStatusResponse(BaseModel):
@@ -54,5 +54,31 @@ class TokenResponse(BaseModel):
 
 
 class TenantCreateRequest(BaseModel):
-    name: str
+    name: str = Field(..., min_length=1, max_length=255)
     slug: Optional[str] = None
+
+
+class TenantUpdateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+
+
+class TransferOwnershipRequest(BaseModel):
+    new_owner_id: Optional[uuid.UUID] = None
+    new_owner_email: Optional[str] = None
+
+
+class WorkspaceMemberInviteRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+
+
+class WorkspaceMemberResponse(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    is_owner: bool
+    joined_at: datetime
+
+
+class WorkspaceMembersListResponse(BaseModel):
+    items: List[WorkspaceMemberResponse]
+    total: int
+    owner_id: Optional[uuid.UUID] = None

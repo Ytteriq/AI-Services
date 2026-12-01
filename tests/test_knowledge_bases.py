@@ -14,11 +14,11 @@ from app.models.tenant_membership import TenantMembership
 @pytest.fixture
 def setup_user_tenant(db: Session):
     user = User(id=uuid.uuid4(), email="kb_user@test.com", password_hash="x")
-    tenant = Tenant(id=uuid.uuid4(), name="KB Tenant", status="active")
+    tenant = Tenant(id=uuid.uuid4(), name="KB Tenant", status="active", owner_id=user.id)
     db.add(user)
     db.add(tenant)
     db.flush()
-    m = TenantMembership(tenant_id=tenant.id, user_id=user.id, role="owner")
+    m = TenantMembership(tenant_id=tenant.id, user_id=user.id)
     db.add(m)
     db.flush()
     return user, tenant

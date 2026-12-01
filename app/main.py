@@ -48,6 +48,9 @@ def create_app() -> FastAPI:
     from app.routes.sources import router as sources_router
     from app.routes.ingestion_jobs import router as jobs_router
     from app.routes.chat import router as chat_router
+    from app.routes.widget import router as widget_router
+    from app.routes.conversations import router as conversations_router
+    from app.routes.usage import router as usage_router
 
     prefix = "/api/v1"
     app.include_router(health_router, prefix=prefix)
@@ -58,6 +61,24 @@ def create_app() -> FastAPI:
     app.include_router(sources_router, prefix=prefix)
     app.include_router(jobs_router, prefix=prefix)
     app.include_router(chat_router, prefix=prefix)
+    app.include_router(widget_router, prefix=prefix)
+    app.include_router(conversations_router, prefix=prefix)
+    app.include_router(usage_router, prefix=prefix)
+
+    from fastapi.responses import FileResponse
+    from pathlib import Path
+
+    @app.get("/widget.js", include_in_schema=False)
+    def serve_widget_js():
+        root_dir = Path(__file__).parent.parent
+        candidates = [
+            root_dir / "public" / "widget.js",
+            root_dir / "frontend" / "public" / "widget.js",
+        ]
+        for c in candidates:
+            if c.exists():
+                return FileResponse(c, media_type="application/javascript")
+        return FileResponse(candidates[0], media_type="application/javascript")
 
     logger.info("Application '%s' started (env=%s)", settings.APP_NAME, settings.APP_ENV)
     return app

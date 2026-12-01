@@ -31,6 +31,7 @@ export interface RAGChatResponse {
   sources: RAGSourceReference[];
   retrieval_metadata: RAGRetrievalMetadata;
   request_id: string;
+  session_id?: string;
 }
 
 export interface ChatMessage {

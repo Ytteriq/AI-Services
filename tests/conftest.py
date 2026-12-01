@@ -33,6 +33,7 @@ from app.models.tenant_membership import TenantMembership
 from app.models.knowledge_base import KnowledgeBase
 from app.models.data_source import DataSource, SourceType, SourceStatus
 from app.models.ingestion_job import IngestionJob, JobStatus
+from app.models.widget_config import WidgetConfig, WidgetSession, WidgetMessage
 from app.security.authentication import create_access_token, hash_password
 
 
@@ -150,16 +151,16 @@ def user_b(db: Session) -> User:
 
 
 @pytest.fixture
-def tenant_a(db: Session) -> Tenant:
-    tenant = Tenant(id=uuid.uuid4(), name="Tenant Alpha", status="active")
+def tenant_a(db: Session, user_a: User) -> Tenant:
+    tenant = Tenant(id=uuid.uuid4(), name="Tenant Alpha", status="active", owner_id=user_a.id)
     db.add(tenant)
     db.flush()
     return tenant
 
 
 @pytest.fixture
-def tenant_b(db: Session) -> Tenant:
-    tenant = Tenant(id=uuid.uuid4(), name="Tenant Beta", status="active")
+def tenant_b(db: Session, user_b: User) -> Tenant:
+    tenant = Tenant(id=uuid.uuid4(), name="Tenant Beta", status="active", owner_id=user_b.id)
     db.add(tenant)
     db.flush()
     return tenant
@@ -167,7 +168,7 @@ def tenant_b(db: Session) -> Tenant:
 
 @pytest.fixture
 def membership_a(db: Session, user_a: User, tenant_a: Tenant) -> TenantMembership:
-    m = TenantMembership(tenant_id=tenant_a.id, user_id=user_a.id, role="owner")
+    m = TenantMembership(tenant_id=tenant_a.id, user_id=user_a.id)
     db.add(m)
     db.flush()
     return m
@@ -175,7 +176,7 @@ def membership_a(db: Session, user_a: User, tenant_a: Tenant) -> TenantMembershi
 
 @pytest.fixture
 def membership_b(db: Session, user_b: User, tenant_b: Tenant) -> TenantMembership:
-    m = TenantMembership(tenant_id=tenant_b.id, user_id=user_b.id, role="owner")
+    m = TenantMembership(tenant_id=tenant_b.id, user_id=user_b.id)
     db.add(m)
     db.flush()
     return m

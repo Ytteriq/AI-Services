@@ -17,8 +17,19 @@ from app.models.data_source import DataSource, SourceStatus, SourceType
 from app.models.ingestion_job import IngestionJob, JobStatus
 from app.models.knowledge_base import KnowledgeBase
 from app.models.source_page import SourcePage
+from app.security.sql_safety import build_safe_multi_column_search, validate_and_build_order_by
 
 logger = logging.getLogger(__name__)
+
+ALLOWED_SOURCE_SORT_COLUMNS = {
+    "created_at": DataSource.created_at,
+    "updated_at": DataSource.updated_at,
+    "original_filename": DataSource.original_filename,
+    "filename": DataSource.original_filename,
+    "source_url": DataSource.source_url,
+    "source_type": DataSource.source_type,
+    "status": DataSource.status,
+}
 
 
 class SourceNotFoundError(Exception):
@@ -81,11 +92,15 @@ def get_source(
     tenant_id: uuid.UUID,
 ) -> DataSource:
     """
-    Load a source by ID, verifying it belongs to the tenant.
+    Load a source by ID, verifying tenant ownership directly in the SQL WHERE clause.
     Raises SourceNotFoundError if not found or unauthorized.
     """
-    source = db.query(DataSource).filter(DataSource.id == source_id).first()
-    if source is None or source.tenant_id != tenant_id:
+    source = (
+        db.query(DataSource)
+        .filter(DataSource.id == source_id, DataSource.tenant_id == tenant_id)
+        .first()
+    )
+    if source is None:
         raise SourceNotFoundError(f"Source {source_id} not found.")
     return source
 
@@ -96,20 +111,28 @@ def get_source_by_id_for_tenant(
     tenant_id: uuid.UUID,
 ) -> Optional[DataSource]:
     """Like get_source but returns None instead of raising."""
-    source = db.query(DataSource).filter(DataSource.id == source_id).first()
-    if source is None or source.tenant_id != tenant_id:
-        return None
-    return source
+    return (
+        db.query(DataSource)
+        .filter(DataSource.id == source_id, DataSource.tenant_id == tenant_id)
+        .first()
+    )
 
 
 def list_sources(
     db: Session,
     tenant_id: uuid.UUID,
     knowledge_base_id: Optional[uuid.UUID] = None,
+    search: Optional[str] = None,
+    source_type: Optional[str] = None,
+    sort_by: str = "created_at",
+    order: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> list[DataSource]:
-    """List sources for a tenant (and optionally a specific knowledge base) with pagination."""
+    """
+    List sources for a tenant (and optionally a specific knowledge base) with safe
+    parameterized filtering and allowlist-validated sorting.
+    """
     query = db.query(DataSource).filter(
         DataSource.tenant_id == tenant_id,
         DataSource.status != SourceStatus.DELETING.value,
@@ -117,8 +140,30 @@ def list_sources(
     if knowledge_base_id is not None:
         query = query.filter(DataSource.knowledge_base_id == knowledge_base_id)
 
+    # Safe parameterized search with escaped LIKE wildcards
+    if search:
+        search_filter = build_safe_multi_column_search(
+            [DataSource.original_filename, DataSource.source_url],
+            search,
+        )
+        if search_filter is not None:
+            query = query.filter(search_filter)
+
+    # Safe exact source_type filter
+    if source_type:
+        query = query.filter(DataSource.source_type == source_type.strip().lower())
+
+    # Safe dynamic ordering via strict allowlist
+    order_clause = validate_and_build_order_by(
+        sort_by=sort_by,
+        order=order,
+        allowed_columns=ALLOWED_SOURCE_SORT_COLUMNS,
+        default_column_key="created_at",
+        default_order="desc",
+    )
+
     return (
-        query.order_by(DataSource.created_at.desc())
+        query.order_by(order_clause)
         .limit(limit)
         .offset(offset)
         .all()
@@ -162,14 +207,12 @@ def delete_source(
     source = get_source(db, source_id, tenant_id)
 
     # Cancel queued/processing jobs
-    active_jobs = (
-        db.query(IngestionJob)
-        .filter(
-            IngestionJob.source_id == source_id,
-            IngestionJob.status.in_([JobStatus.QUEUED.value, JobStatus.PROCESSING.value]),
-        )
-        .all()
+    active_jobs_query = db.query(IngestionJob).filter(
+        IngestionJob.source_id == source_id,
+        IngestionJob.tenant_id == tenant_id,
+        IngestionJob.status.in_([JobStatus.QUEUED.value, JobStatus.PROCESSING.value]),
     )
+    active_jobs = active_jobs_query.all()
     for job in active_jobs:
         job.status = JobStatus.CANCELLED.value
         job.updated_at = datetime.now(timezone.utc)
@@ -183,16 +226,36 @@ def delete_source(
     return source
 
 
-def finalize_source_deletion(db: Session, source_id: uuid.UUID) -> None:
-    """Hard-delete the source record and its associated pages after filesystem cleanup."""
-    # Pages are cascade-deleted via FK, but explicit delete is cleaner
-    db.query(SourcePage).filter(SourcePage.source_id == source_id).delete()
-    db.query(IngestionJob).filter(IngestionJob.source_id == source_id).delete()
-    source = db.query(DataSource).filter(DataSource.id == source_id).first()
+def finalize_source_deletion(
+    db: Session,
+    source_id: uuid.UUID,
+    tenant_id: Optional[uuid.UUID] = None,
+) -> None:
+    """
+    Hard-delete the source record and its associated pages after filesystem cleanup.
+    Strictly scoped to tenant_id when provided.
+    """
+    # 1. Scoped delete for SourcePage
+    pages_q = db.query(SourcePage).filter(SourcePage.source_id == source_id)
+    if tenant_id is not None:
+        pages_q = pages_q.filter(SourcePage.tenant_id == tenant_id)
+    pages_q.delete(synchronize_session=False)
+
+    # 2. Scoped delete for IngestionJob
+    jobs_q = db.query(IngestionJob).filter(IngestionJob.source_id == source_id)
+    if tenant_id is not None:
+        jobs_q = jobs_q.filter(IngestionJob.tenant_id == tenant_id)
+    jobs_q.delete(synchronize_session=False)
+
+    # 3. Scoped delete for DataSource
+    source_q = db.query(DataSource).filter(DataSource.id == source_id)
+    if tenant_id is not None:
+        source_q = source_q.filter(DataSource.tenant_id == tenant_id)
+    source = source_q.first()
     if source:
         db.delete(source)
     db.flush()
-    logger.info("Finalized deletion of source %s", source_id)
+    logger.info("Finalized deletion of source %s (tenant=%s)", source_id, tenant_id)
 
 
 # ------------------------------------------------------------------ #

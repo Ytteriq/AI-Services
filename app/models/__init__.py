@@ -7,6 +7,8 @@ from app.models.knowledge_base import KnowledgeBase
 from app.models.data_source import DataSource, SourceType, SourceStatus
 from app.models.source_page import SourcePage, PageStatus
 from app.models.ingestion_job import IngestionJob, JobStatus
+from app.models.widget_config import WidgetConfig, WidgetSession, WidgetMessage, generate_widget_key
+from app.models.usage import TenantMonthlyUsage
 
 __all__ = [
     "User",
@@ -20,4 +22,9 @@ __all__ = [
     "PageStatus",
     "IngestionJob",
     "JobStatus",
+    "WidgetConfig",
+    "WidgetSession",
+    "WidgetMessage",
+    "generate_widget_key",
+    "TenantMonthlyUsage",
 ]

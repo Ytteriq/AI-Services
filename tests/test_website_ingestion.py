@@ -16,10 +16,10 @@ from app.models.knowledge_base import KnowledgeBase
 @pytest.fixture
 def website_setup(db: Session):
     user = User(id=uuid.uuid4(), email="web_user@test.com", password_hash="x")
-    tenant = Tenant(id=uuid.uuid4(), name="Web Tenant", status="active")
+    tenant = Tenant(id=uuid.uuid4(), name="Web Tenant", status="active", owner_id=user.id)
     db.add_all([user, tenant])
     db.flush()
-    db.add(TenantMembership(tenant_id=tenant.id, user_id=user.id, role="owner"))
+    db.add(TenantMembership(tenant_id=tenant.id, user_id=user.id))
     db.flush()
     kb = KnowledgeBase(id=uuid.uuid4(), tenant_id=tenant.id, name="Web KB", status="active")
     db.add(kb)

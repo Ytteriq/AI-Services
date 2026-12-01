@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 # Pattern to collapse multiple whitespace characters into a single space
 _WHITESPACE_RE = re.compile(r"\s+")
 
+# Pattern to resolve conversational deictic references where 'here' refers to the property/establishment
+_DEICTIC_RE = re.compile(
+    r"\b(staying|stay|visit|visiting|booking|booked|eating|dining|stayed)\s+here\b",
+    re.IGNORECASE,
+)
+
 
 class QueryValidationError(ValueError):
     """Raised when user query fails validation."""
@@ -54,6 +60,9 @@ def process_query(
         raise QueryValidationError(
             f"Question exceeds maximum allowed length of {eff_max_len} characters (got {len(cleaned)})."
         )
+
+    # Normalize conversational deictic pronouns like 'staying here' to bridge semantic gap in embeddings & BM25
+    cleaned = _DEICTIC_RE.sub(r"\1 at this hotel / property", cleaned)
 
     # Query expansion is disabled by default to avoid semantic drift and unnecessary LLM calls
     if enable_expansion:

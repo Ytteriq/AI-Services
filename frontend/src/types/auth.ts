@@ -8,7 +8,21 @@ export interface Tenant {
   name: string;
   slug: string;
   status: string;
-  role: "owner" | "admin" | "member";
+  is_owner: boolean;
+  owner_id?: string | null;
+}
+
+export interface WorkspaceMember {
+  user_id: string;
+  email: string;
+  is_owner: boolean;
+  joined_at: string;
+}
+
+export interface WorkspaceMembersResponse {
+  items: WorkspaceMember[];
+  total: number;
+  owner_id?: string | null;
 }
 
 export interface AuthMeResponse {
@@ -20,4 +34,3 @@ export interface TokenResponse {
   access_token: string;
   token_type: string;
 }
-

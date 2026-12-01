@@ -26,9 +26,52 @@ from app.schemas.rag import RAGChatRequest, RAGChatResponse
 from app.security.authorization import get_authorized_knowledge_base
 from app.services.rag.orchestrator import answer_question, answer_question_debug
 from app.services.rag.query_processor import QueryValidationError
+from app.services.widget_service import (
+    get_or_create_session,
+    get_or_create_widget_config,
+    record_message,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat"])
+
+
+def _persist_chat_turn(
+    db: Session,
+    current_tenant: Tenant,
+    current_user: User,
+    payload: RAGChatRequest,
+    response: RAGChatResponse,
+) -> None:
+    """Persist playground chat turn into PostgreSQL widget_sessions and widget_messages."""
+    try:
+        config = get_or_create_widget_config(db, current_tenant.id)
+        session = get_or_create_session(
+            db=db,
+            widget_config=config,
+            session_id_str=str(payload.session_id) if payload.session_id else None,
+            visitor_id=f"user_{current_user.email.split('@')[0]}",
+            origin_domain="Playground",
+        )
+        record_message(
+            db=db,
+            session=session,
+            role="user",
+            content=payload.query_text,
+        )
+        sources_json = [s.model_dump() for s in response.sources] if response.sources else None
+        latency_val = int(response.retrieval_metadata.total_latency_ms) if response.retrieval_metadata else None
+        record_message(
+            db=db,
+            session=session,
+            role="assistant",
+            content=response.answer,
+            sources=sources_json,
+            latency_ms=latency_val,
+        )
+        response.session_id = str(session.id)
+    except Exception as exc:
+        logger.warning("Could not persist playground conversation turn: %s", exc)
 
 
 @router.post(
@@ -97,6 +140,7 @@ def chat_tenant(
             tenant_id=current_tenant.id,
             knowledge_base_id=kb_id,
         )
+        _persist_chat_turn(db, current_tenant, current_user, payload, response)
         return response
     except QueryValidationError as exc:
         raise HTTPException(
@@ -136,6 +180,7 @@ def chat_knowledge_base(
             tenant_id=current_tenant.id,
             knowledge_base_id=kb.id,
         )
+        _persist_chat_turn(db, current_tenant, current_user, payload, response)
         return response
     except QueryValidationError as exc:
         raise HTTPException(

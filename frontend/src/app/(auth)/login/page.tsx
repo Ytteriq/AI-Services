@@ -121,7 +121,7 @@ export default function LoginPage() {
             className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-indigo-500 hover:bg-indigo-50/40"
           >
             <div>
-              <p className="font-medium text-slate-800">Demo Hotel (Admin)</p>
+              <p className="font-medium text-slate-800">Demo Hotel</p>
               <p className="text-[11px] text-slate-500">demo.admin@example.com</p>
             </div>
             <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
@@ -137,7 +137,7 @@ export default function LoginPage() {
             className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-indigo-500 hover:bg-indigo-50/40"
           >
             <div>
-              <p className="font-medium text-slate-800">Demo Perfume Store (Owner)</p>
+              <p className="font-medium text-slate-800">Demo Perfume Store</p>
               <p className="text-[11px] text-slate-500">demo.owner@example.com</p>
             </div>
             <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">

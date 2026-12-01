@@ -1,5 +1,11 @@
 import { apiClient } from "./api-client";
-import { AuthMeResponse, TokenResponse } from "@/types/auth";
+import {
+  AuthMeResponse,
+  Tenant,
+  TokenResponse,
+  WorkspaceMember,
+  WorkspaceMembersResponse,
+} from "@/types/auth";
 
 export const authService = {
   async login(email: string, password: string): Promise<TokenResponse> {
@@ -22,7 +28,9 @@ export const authService = {
     tenant_id: string;
     name: string;
     slug: string;
-    role: string;
+    status: string;
+    is_owner: boolean;
+    owner_id: string;
   }> {
     const res = await apiClient.post("/tenants", {
       name,
@@ -35,5 +43,39 @@ export const authService = {
     const res = await apiClient.get<AuthMeResponse>("/auth/me");
     return res.data;
   },
-};
 
+  async updateWorkspace(name: string): Promise<Tenant> {
+    const res = await apiClient.put<Tenant>("/tenants/current", { name });
+    return res.data;
+  },
+
+  async listMembers(): Promise<WorkspaceMembersResponse> {
+    const res = await apiClient.get<WorkspaceMembersResponse>("/tenants/current/members");
+    return res.data;
+  },
+
+  async addMember(email: string): Promise<WorkspaceMember> {
+    const res = await apiClient.post<WorkspaceMember>("/tenants/current/members", {
+      email,
+    });
+    return res.data;
+  },
+
+  async transferOwnership(
+    tenantId: string,
+    payload: { new_owner_id?: string; new_owner_email?: string }
+  ): Promise<{ tenant_id: string; owner_id: string; message: string }> {
+    const res = await apiClient.post(
+      `/tenants/${tenantId}/transfer-ownership`,
+      payload
+    );
+    return res.data;
+  },
+
+  async deleteWorkspace(
+    tenantId: string
+  ): Promise<{ id: string; message: string }> {
+    const res = await apiClient.delete(`/tenants/${tenantId}`);
+    return res.data;
+  },
+};

@@ -29,6 +29,10 @@ class BoundedContext:
     estimated_tokens: int = 0
     truncated: bool = False
 
+    @property
+    def total_tokens(self) -> int:
+        return self.estimated_tokens
+
 
 def build_context(
     candidates: List[Any],

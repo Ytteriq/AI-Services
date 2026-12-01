@@ -36,8 +36,11 @@ import {
 import { useAuth } from "@/contexts/auth-context";
 import { kbService } from "@/services/kb.service";
 import { documentService } from "@/services/document.service";
+import { usageService } from "@/services/usage.service";
 import { KnowledgeBase } from "@/types/kb";
 import { DataSource } from "@/types/document";
+import { CurrentUsage, MonthlyUsageHistoryItem } from "@/types/usage";
+import { MonthlyUsageCard } from "@/components/dashboard/monthly-usage-card";
 import { formatDate } from "@/lib/utils";
 
 const queryTrendData = [
@@ -54,16 +57,22 @@ export default function DashboardPage() {
   const { tenant, user } = useAuth();
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const [sources, setSources] = useState<DataSource[]>([]);
+  const [usage, setUsage] = useState<CurrentUsage | null>(null);
+  const [usageHistory, setUsageHistory] = useState<MonthlyUsageHistoryItem[]>([]);
+  const [usageError, setUsageError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     async function loadDashboardData() {
       if (!tenant) return;
       setIsLoading(true);
+      setUsageError(null);
       try {
-        const [kbRes, srcRes] = await Promise.allSettled([
+        const [kbRes, srcRes, usageRes, historyRes] = await Promise.allSettled([
           kbService.listKnowledgeBases(),
           documentService.listSources(),
+          usageService.getCurrentUsage(),
+          usageService.getUsageHistory(6, 0),
         ]);
 
         if (kbRes.status === "fulfilled") {
@@ -71,6 +80,14 @@ export default function DashboardPage() {
         }
         if (srcRes.status === "fulfilled") {
           setSources(srcRes.value.items || []);
+        }
+        if (usageRes.status === "fulfilled") {
+          setUsage(usageRes.value);
+        } else {
+          setUsageError("Could not load monthly message usage.");
+        }
+        if (historyRes.status === "fulfilled") {
+          setUsageHistory(historyRes.value.items || []);
         }
       } finally {
         setIsLoading(false);
@@ -210,6 +227,14 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Monthly Message Usage Quota Section */}
+      <MonthlyUsageCard
+        usage={usage}
+        history={usageHistory}
+        isLoading={isLoading}
+        error={usageError}
+      />
 
       {/* Main Charts & Activity Row */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

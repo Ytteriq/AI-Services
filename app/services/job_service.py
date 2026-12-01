@@ -163,11 +163,12 @@ def get_job(
     job_id: uuid.UUID,
     tenant_id: uuid.UUID,
 ) -> Optional[IngestionJob]:
-    """Load a job, verifying tenant ownership. Returns None if not found or unauthorized."""
-    job = db.query(IngestionJob).filter(IngestionJob.id == job_id).first()
-    if job is None or job.tenant_id != tenant_id:
-        return None
-    return job
+    """Load a job, verifying tenant ownership directly in SQL. Returns None if not found or unauthorized."""
+    return (
+        db.query(IngestionJob)
+        .filter(IngestionJob.id == job_id, IngestionJob.tenant_id == tenant_id)
+        .first()
+    )
 
 
 def get_jobs_for_source(
@@ -175,7 +176,7 @@ def get_jobs_for_source(
     source_id: uuid.UUID,
     tenant_id: uuid.UUID,
 ) -> list[IngestionJob]:
-    """List all jobs for a source, verifying tenant ownership."""
+    """List all jobs for a source, verifying tenant ownership directly in SQL."""
     return (
         db.query(IngestionJob)
         .filter(
@@ -187,17 +188,21 @@ def get_jobs_for_source(
     )
 
 
-def cancel_jobs_for_source(db: Session, source_id: uuid.UUID) -> int:
-    """Cancel all active jobs for a source. Returns the count cancelled."""
+def cancel_jobs_for_source(
+    db: Session,
+    source_id: uuid.UUID,
+    tenant_id: Optional[uuid.UUID] = None,
+) -> int:
+    """Cancel all active jobs for a source, optionally scoped to tenant. Returns the count cancelled."""
     now = datetime.now(timezone.utc)
-    result = (
-        db.query(IngestionJob)
-        .filter(
-            IngestionJob.source_id == source_id,
-            IngestionJob.status.in_([JobStatus.QUEUED.value, JobStatus.PROCESSING.value]),
-        )
-        .all()
+    query = db.query(IngestionJob).filter(
+        IngestionJob.source_id == source_id,
+        IngestionJob.status.in_([JobStatus.QUEUED.value, JobStatus.PROCESSING.value]),
     )
+    if tenant_id is not None:
+        query = query.filter(IngestionJob.tenant_id == tenant_id)
+
+    result = query.all()
     count = len(result)
     for job in result:
         job.status = JobStatus.CANCELLED.value

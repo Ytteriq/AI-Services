@@ -24,6 +24,7 @@ from typing import Optional
 from app.config import get_settings
 from app.schemas.rag import RAGChatResponse, RAGRetrievalMetadata
 from app.services.rag.context_builder import build_context
+from app.services.rag.context_service import process_context
 from app.services.rag.hybrid_retriever import retrieve_hybrid
 from app.services.rag.llm_service import generate_answer
 from app.services.rag.query_processor import process_query
@@ -38,6 +39,8 @@ def answer_question(
     knowledge_base_id: Optional[str | uuid.UUID] = None,
     client: Optional[Any] = None,
     collection_name: Optional[str] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    response_mode: Optional[str] = None,
 ) -> RAGChatResponse:
     """
     Execute the complete end-to-end RAG pipeline for an authorized tenant.
@@ -67,6 +70,15 @@ def answer_question(
         client=client,
         collection_name=collection_name,
     )
+    logger.info(
+        "[Diagnostic] Chunks received from hybrid retrieval: %d (dense: %d, sparse: %d, fused: %d) for query '%s' [tenant: %s]",
+        len(hybrid_res.fused_chunks),
+        len(hybrid_res.dense_chunks),
+        len(hybrid_res.sparse_chunks),
+        len(hybrid_res.fused_chunks),
+        normalized_query,
+        tenant_str,
+    )
 
     # Step 6: Cross-Encoder Reranking
     rerank_start = time.monotonic()
@@ -75,17 +87,26 @@ def answer_question(
         candidates=hybrid_res.fused_chunks,
     )
     rerank_latency_ms = (time.monotonic() - rerank_start) * 1000.0
+    logger.info(
+        "[Diagnostic] Chunks received after reranking: %d (reranker_applied=%s, latency=%.2f ms)",
+        len(reranked_chunks),
+        rerank_success,
+        rerank_latency_ms,
+    )
 
-    # Step 7: Bounded Context Construction
-    bounded_ctx = build_context(
+    # Step 7: Context Processing Layer (Relevance filtering, Deduplication, Complementary info, Token budget)
+    processed_ctx = process_context(
         candidates=reranked_chunks,
+        question=normalized_query,
         expected_tenant_id=tenant_str,
     )
 
-    # Step 8: LLM Answer Generation (Groq)
+    # Step 8: LLM Answer Generation (Groq with Adaptive Response Length)
     llm_output = generate_answer(
         question=normalized_query,
-        context=bounded_ctx,
+        context=processed_ctx,
+        conversation_history=conversation_history,
+        response_mode=response_mode,
     )
 
     total_latency_ms = (time.monotonic() - total_start) * 1000.0
@@ -95,7 +116,7 @@ def answer_question(
         dense_candidates_count=len(hybrid_res.dense_chunks),
         sparse_candidates_count=len(hybrid_res.sparse_chunks),
         fused_candidates_count=len(hybrid_res.fused_chunks),
-        final_context_chunks_count=len(bounded_ctx.included_chunks),
+        final_context_chunks_count=len(processed_ctx.included_chunks),
         reranker_applied=rerank_success,
         reranker_fallback=not rerank_success,
         dense_latency_ms=round(hybrid_res.dense_latency_ms, 2),
@@ -123,6 +144,8 @@ def answer_question_debug(
     knowledge_base_id: Optional[str | uuid.UUID] = None,
     client: Optional[Any] = None,
     collection_name: Optional[str] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    response_mode: Optional[str] = None,
 ) -> dict:
     """
     Execute the RAG pipeline and return granular stage-by-stage debug details.
@@ -140,6 +163,15 @@ def answer_question_debug(
         client=client,
         collection_name=collection_name,
     )
+    logger.info(
+        "[Diagnostic] Chunks received from hybrid retrieval: %d (dense: %d, sparse: %d, fused: %d) for query '%s' [tenant: %s]",
+        len(hybrid_res.fused_chunks),
+        len(hybrid_res.dense_chunks),
+        len(hybrid_res.sparse_chunks),
+        len(hybrid_res.fused_chunks),
+        normalized_query,
+        tenant_str,
+    )
 
     rerank_start = time.monotonic()
     reranked_chunks, rerank_success = rerank_chunks(
@@ -147,15 +179,24 @@ def answer_question_debug(
         candidates=hybrid_res.fused_chunks,
     )
     rerank_latency_ms = (time.monotonic() - rerank_start) * 1000.0
+    logger.info(
+        "[Diagnostic] Chunks received after reranking: %d (reranker_applied=%s, latency=%.2f ms)",
+        len(reranked_chunks),
+        rerank_success,
+        rerank_latency_ms,
+    )
 
-    bounded_ctx = build_context(
+    processed_ctx = process_context(
         candidates=reranked_chunks,
+        question=normalized_query,
         expected_tenant_id=tenant_str,
     )
 
     llm_output = generate_answer(
         question=normalized_query,
-        context=bounded_ctx,
+        context=processed_ctx,
+        conversation_history=conversation_history,
+        response_mode=response_mode,
     )
 
     total_latency_ms = (time.monotonic() - total_start) * 1000.0
@@ -209,7 +250,7 @@ def answer_question_debug(
             },
             "fusion": {
                 "count": len(fused_candidates),
-                "latency_ms": round(hybrid_res.rrf_latency_ms, 2),
+                "latency_ms": round(hybrid_res.fusion_latency_ms, 2),
                 "candidates": fused_candidates,
             },
             "rerank": {
@@ -217,12 +258,21 @@ def answer_question_debug(
                 "latency_ms": round(rerank_latency_ms, 2),
                 "candidates": reranked_candidates,
             },
+            "context_processing": {
+                "initial_count": len(reranked_chunks),
+                "relevance_filtered_count": processed_ctx.relevance_filtered_count,
+                "duplicates_removed_count": processed_ctx.duplicates_removed_count,
+                "complementary_selected_count": processed_ctx.complementary_selected_count,
+                "final_count": len(processed_ctx.included_chunks),
+                "latency_ms": processed_ctx.context_processing_latency_ms,
+                "metadata": processed_ctx.processing_metadata,
+            },
             "context": {
-                "included_chunks_count": len(bounded_ctx.included_chunks),
-                "total_characters": bounded_ctx.total_characters,
-                "estimated_tokens": bounded_ctx.total_tokens,
-                "truncated": bounded_ctx.truncated,
-                "context_text": bounded_ctx.context_text,
+                "included_chunks_count": len(processed_ctx.included_chunks),
+                "total_characters": processed_ctx.total_characters,
+                "estimated_tokens": processed_ctx.total_tokens,
+                "truncated": processed_ctx.truncated,
+                "context_text": processed_ctx.context_text,
             },
             "llm": {
                 "model": llm_output.llm_model,

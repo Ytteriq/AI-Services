@@ -21,13 +21,13 @@ def two_tenants(db: Session):
     user_a = User(id=uuid.uuid4(), email="isolation_a@test.com", password_hash="x")
     user_b = User(id=uuid.uuid4(), email="isolation_b@test.com", password_hash="x")
     # Tenants
-    tenant_a = Tenant(id=uuid.uuid4(), name="Isolation Tenant A", status="active")
-    tenant_b = Tenant(id=uuid.uuid4(), name="Isolation Tenant B", status="active")
+    tenant_a = Tenant(id=uuid.uuid4(), name="Isolation Tenant A", status="active", owner_id=user_a.id)
+    tenant_b = Tenant(id=uuid.uuid4(), name="Isolation Tenant B", status="active", owner_id=user_b.id)
     db.add_all([user_a, user_b, tenant_a, tenant_b])
     db.flush()
     # Memberships
-    db.add(TenantMembership(tenant_id=tenant_a.id, user_id=user_a.id, role="owner"))
-    db.add(TenantMembership(tenant_id=tenant_b.id, user_id=user_b.id, role="owner"))
+    db.add(TenantMembership(tenant_id=tenant_a.id, user_id=user_a.id))
+    db.add(TenantMembership(tenant_id=tenant_b.id, user_id=user_b.id))
     db.flush()
     # KBs
     kb_a = KnowledgeBase(id=uuid.uuid4(), tenant_id=tenant_a.id, name="KB A", status="active")

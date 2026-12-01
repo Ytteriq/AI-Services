@@ -84,10 +84,24 @@ class Settings(BaseSettings):
     HYBRID_TOP_K: int = 10
     RRF_K: int = 60
     RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    RERANKER_TOP_K: int = 5
+    RERANKER_TOP_K: int = 10
     RERANKER_ENABLED: bool = True
+    # ------------------------------------------------------------------ #
+    # Context Processing Layer & Flags
+    # ------------------------------------------------------------------ #
+    CONTEXT_RELEVANCE_FILTER_ENABLED: bool = False
+    CONTEXT_SCORE_DELTA_FILTER_ENABLED: bool = False
+    CONTEXT_SEMANTIC_DEDUP_ENABLED: bool = False
+    CONTEXT_MMR_ENABLED: bool = False
+    CONTEXT_EXACT_DEDUP_ENABLED: bool = True
+
     RAG_CONTEXT_TOKEN_BUDGET: int = 2048
     RAG_MAX_QUESTION_LENGTH: int = 4000
+    CONTEXT_RELEVANCE_MIN_SCORE: float = -9.5
+    CONTEXT_SCORE_DELTA_LIMIT: float = 7.5
+    CONTEXT_SIMILARITY_THRESHOLD: float = 0.65
+    CONTEXT_MAX_CHUNKS: int = 6
+    CONTEXT_DIVERSITY_LAMBDA: float = 0.70
 
     # ------------------------------------------------------------------ #
     # LLM Provider (Groq)
@@ -102,10 +116,24 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 20
 
     # ------------------------------------------------------------------ #
-    # Crawling limits
+    # Monthly Message Usage Quota & Subscription Tiers
     # ------------------------------------------------------------------ #
-    MAX_WEBSITE_PAGES: int = 100
-    MAX_CRAWL_DEPTH: int = 3
+    DEFAULT_MONTHLY_MESSAGE_LIMIT: int = 10000
+    USAGE_WARNING_THRESHOLD_80: int = 80
+    USAGE_WARNING_THRESHOLD_90: int = 90
+    USAGE_WARNING_THRESHOLD_100: int = 100
+    PLAN_MONTHLY_LIMITS: dict[str, Optional[int]] = {
+        "free": 1000,
+        "starter": 10000,
+        "business": 50000,
+        "enterprise": None,  # Custom limit per tenant (falls back to DEFAULT_MONTHLY_MESSAGE_LIMIT if unset)
+    }
+
+    # ------------------------------------------------------------------ #
+    # Crawling limits (default and hard maximum bounds)
+    # ------------------------------------------------------------------ #
+    MAX_WEBSITE_PAGES: int = 7
+    MAX_CRAWL_DEPTH: int = 2
     PAGE_TIMEOUT_SECONDS: int = 30
     MAX_CRAWL_DURATION_SECONDS: int = 900
     MAX_CONCURRENT_CRAWLS: int = 2
@@ -195,8 +223,13 @@ class Settings(BaseSettings):
             raise ValueError("MAX_WEBSITE_PAGES must be at least 1")
         if self.MAX_CRAWL_DEPTH < 1:
             raise ValueError("MAX_CRAWL_DEPTH must be at least 1")
+        # Hard upper bounds: enforce maximum 7 pages and crawl depth 2
+        self.MAX_WEBSITE_PAGES = min(self.MAX_WEBSITE_PAGES, 7)
+        self.MAX_CRAWL_DEPTH = min(self.MAX_CRAWL_DEPTH, 2)
         if self.MAX_CONCURRENT_CRAWLS < 1:
             raise ValueError("MAX_CONCURRENT_CRAWLS must be at least 1")
+        if self.DEFAULT_MONTHLY_MESSAGE_LIMIT < 1:
+            raise ValueError("DEFAULT_MONTHLY_MESSAGE_LIMIT must be at least 1")
         return self
 
     @model_validator(mode="after")

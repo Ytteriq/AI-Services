@@ -36,6 +36,10 @@ router = APIRouter(tags=["sources"])
 )
 def list_all_tenant_sources(
     kb_id: Optional[uuid.UUID] = Query(default=None),
+    search: Optional[str] = Query(default=None, description="Search by filename or source URL"),
+    source_type: Optional[str] = Query(default=None, description="Filter by document or website"),
+    sort_by: str = Query(default="created_at", description="Sort column (allowlisted)"),
+    order: str = Query(default="desc", description="Sort direction (asc/desc)"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     current_tenant: Tenant = Depends(get_current_tenant),
@@ -46,6 +50,10 @@ def list_all_tenant_sources(
         db=db,
         tenant_id=current_tenant.id,
         knowledge_base_id=kb_id,
+        search=search,
+        source_type=source_type,
+        sort_by=sort_by,
+        order=order,
         limit=limit,
         offset=offset,
     )
@@ -64,6 +72,10 @@ def list_all_tenant_sources(
 )
 def list_knowledge_base_sources(
     kb_id: uuid.UUID,
+    search: Optional[str] = Query(default=None, description="Search by filename or source URL"),
+    source_type: Optional[str] = Query(default=None, description="Filter by document or website"),
+    sort_by: str = Query(default="created_at", description="Sort column (allowlisted)"),
+    order: str = Query(default="desc", description="Sort direction (asc/desc)"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -72,7 +84,17 @@ def list_knowledge_base_sources(
 ):
     """List all sources for a knowledge base (tenant-scoped)."""
     get_authorized_knowledge_base(db, current_user, kb_id)
-    sources = list_sources(db, current_tenant.id, kb_id, limit=limit, offset=offset)
+    sources = list_sources(
+        db=db,
+        tenant_id=current_tenant.id,
+        knowledge_base_id=kb_id,
+        search=search,
+        source_type=source_type,
+        sort_by=sort_by,
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
     return SourceListResponse(
         items=[SourceResponse.from_model(s) for s in sources],
         total=len(sources),
@@ -151,7 +173,7 @@ def delete_source_endpoint(
             logger.warning("Qdrant point deletion failed for source %s: %s", source_id, exc)
 
     # 3. Finalize DB deletion
-    finalize_source_deletion(db, source_id)
+    finalize_source_deletion(db, source_id, current_tenant.id)
     db.commit()
 
     logger.info("Source %s deleted by user %s (tenant=%s)", source_id, current_user.id, current_tenant.id)

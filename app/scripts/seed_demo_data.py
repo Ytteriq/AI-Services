@@ -70,12 +70,19 @@ DEMO_TENANTS = [
     },
 ]
 
-# (user_email, tenant_slug, role)
+# (user_email, tenant_slug)
 DEMO_MEMBERSHIPS = [
-    ("demo.owner@example.com", "demo-perfume-store", "owner"),
-    ("demo.admin@example.com", "demo-hotel", "admin"),
-    ("demo.member@example.com", "demo-marketing-agency", "member"),
+    ("demo.owner@example.com", "demo-perfume-store"),
+    ("demo.admin@example.com", "demo-hotel"),
+    ("demo.member@example.com", "demo-marketing-agency"),
 ]
+
+# Explicit initial owner per seeded tenant
+DEMO_TENANT_OWNERS = {
+    "demo-perfume-store": "demo.owner@example.com",
+    "demo-hotel": "demo.admin@example.com",
+    "demo-marketing-agency": "demo.member@example.com",
+}
 
 # (tenant_slug, kb_name, status)
 DEMO_KNOWLEDGE_BASES = [
@@ -166,11 +173,15 @@ def seed_demo_data(session: Session) -> Dict[str, Any]:
     tenant_map: Dict[str, Tenant] = {}
     for tenant_def in DEMO_TENANTS:
         slug = tenant_def["slug"]
+        owner_email = DEMO_TENANT_OWNERS.get(slug)
+        owner_user = user_map.get(owner_email) if owner_email else None
         existing = session.execute(
             select(Tenant).where(Tenant.slug == slug)
         ).scalar_one_or_none()
 
         if existing is not None:
+            if existing.owner_id is None and owner_user is not None:
+                existing.owner_id = owner_user.id
             tenant_map[slug] = existing
             summary["tenants"]["preexisting"] += 1
             print(f"  [Tenants] Pre-existing: {tenant_def['name']} ({slug})")
@@ -180,6 +191,7 @@ def seed_demo_data(session: Session) -> Dict[str, Any]:
                 name=tenant_def["name"],
                 slug=slug,
                 status=tenant_def["status"],
+                owner_id=owner_user.id if owner_user else None,
             )
             session.add(new_tenant)
             session.flush()
@@ -190,7 +202,7 @@ def seed_demo_data(session: Session) -> Dict[str, Any]:
     # ------------------------------------------------------------------ #
     # 3. Tenant Memberships
     # ------------------------------------------------------------------ #
-    for user_email, tenant_slug, role in DEMO_MEMBERSHIPS:
+    for user_email, tenant_slug in DEMO_MEMBERSHIPS:
         user = user_map[user_email]
         tenant = tenant_map[tenant_slug]
 
@@ -203,17 +215,16 @@ def seed_demo_data(session: Session) -> Dict[str, Any]:
 
         if existing is not None:
             summary["memberships"]["preexisting"] += 1
-            print(f"  [Memberships] Pre-existing: {user_email} in {tenant_slug} as {existing.role}")
+            print(f"  [Memberships] Pre-existing: {user_email} in {tenant_slug}")
         else:
             membership = TenantMembership(
                 tenant_id=tenant.id,
                 user_id=user.id,
-                role=role,
             )
             session.add(membership)
             session.flush()
             summary["memberships"]["inserted"] += 1
-            print(f"  [Memberships] Inserted: {user_email} in {tenant_slug} as {role}")
+            print(f"  [Memberships] Inserted: {user_email} in {tenant_slug}")
 
     # ------------------------------------------------------------------ #
     # 4. Knowledge Bases
@@ -287,6 +298,38 @@ def seed_demo_data(session: Session) -> Dict[str, Any]:
             session.flush()
             summary["data_sources"]["inserted"] += 1
             print(f"  [DataSources] Inserted: ({source_type}) {source_desc} in '{kb_name}' (id={new_ds.id})")
+
+    # ------------------------------------------------------------------ #
+    # 6. Widget Configuration (Demo Hotel)
+    # ------------------------------------------------------------------ #
+    demo_tenant = tenant_map.get("demo-hotel")
+    if demo_tenant:
+        from app.models.widget_config import WidgetConfig
+        existing_wc = session.execute(
+            select(WidgetConfig).where(WidgetConfig.tenant_id == demo_tenant.id)
+        ).scalar_one_or_none()
+        if existing_wc is None:
+            demo_wc = WidgetConfig(
+                id=uuid.uuid4(),
+                tenant_id=demo_tenant.id,
+                website_name="Aurora Grand Hotel & Spa",
+                website_url="https://demohotel.com",
+                widget_key="nxg_public_demo_hotel",
+                authorized_domains=["*"],
+                chatbot_name="Aurora Concierge AI",
+                business_name="Aurora Grand Hotel",
+                welcome_message="Welcome to Aurora Grand Hotel & Spa! How can I assist you today?",
+                primary_color="#4f46e5",
+                chat_button_color="#4f46e5",
+                position="bottom-right",
+                window_width=380,
+                window_height=600,
+                is_active=True,
+                show_sources=True,
+            )
+            session.add(demo_wc)
+            session.flush()
+            print("  [WidgetConfig] Inserted demo widget config for demo-hotel (key=nxg_public_demo_hotel)")
 
     return summary
 

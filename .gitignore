@@ -9,9 +9,12 @@
 .env.development.local
 .env.test.local
 .env.production.local
+.env.*.local
 frontend/.env*
+rag-evaluation/.env*
 !.env.example
 !frontend/.env.example
+!rag-evaluation/.env.example
 *.pem
 *.key
 *.cert
@@ -59,6 +62,15 @@ pip-delete-this-directory.txt
 # ==============================================================================
 # Testing & Code Quality
 # ==============================================================================
+tests/
+tests/**
+scripts/verify_*.py
+scripts/trace_*.py
+scripts/evaluate_*.py
+scripts/test_*.py
+scripts/check_system_status.py
+scripts/scrape_*.py
+scripts/seed_demo_conversations.py
 .pytest_cache/
 */.pytest_cache/
 .coverage
@@ -74,6 +86,8 @@ htmlcov/
 # ==============================================================================
 storage/tenants/*
 !storage/tenants/.gitkeep
+storage/*.md
+storage/*.json
 data/
 *.sqlite
 *.sqlite3

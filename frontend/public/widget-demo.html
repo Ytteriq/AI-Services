@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aurora Grand Hotel & Spa | Official Website</title>
+  <style>
+    :root {
+      --primary: #0f172a;
+      --accent: #d97706;
+      --bg: #f8fafc;
+      --text: #334155;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    /* Navbar */
+    .navbar {
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 1rem 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--primary);
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 1.5rem;
+      list-style: none;
+    }
+
+    .nav-links a {
+      color: #64748b;
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: color 0.15s;
+    }
+
+    .nav-links a:hover {
+      color: var(--primary);
+    }
+
+    .cta-btn {
+      background: var(--primary);
+      color: #ffffff;
+      padding: 0.5rem 1.25rem;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+      color: #ffffff;
+      padding: 5rem 2rem;
+      text-align: center;
+    }
+
+    .hero-tag {
+      display: inline-block;
+      background: rgba(217, 119, 6, 0.2);
+      color: #fbbf24;
+      border: 1px solid rgba(217, 119, 6, 0.4);
+      padding: 0.25rem 0.75rem;
+      border-radius: 9999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+    }
+
+    .hero h1 {
+      font-size: 3rem;
+      font-weight: 800;
+      letter-spacing: -1px;
+      margin-bottom: 1rem;
+    }
+
+    .hero p {
+      max-width: 650px;
+      margin: 0 auto 2rem;
+      color: #94a3b8;
+      font-size: 1.1rem;
+    }
+
+    /* Container */
+    .container {
+      max-width: 1100px;
+      margin: 3rem auto;
+      padding: 0 1.5rem;
+    }
+
+    /* Amenities Grid */
+    .section-title {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+
+    .section-title h2 {
+      font-size: 2rem;
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    .section-title p {
+      color: #64748b;
+      font-size: 0.95rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1.5rem;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.75rem;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08);
+    }
+
+    .card-icon {
+      font-size: 2rem;
+      margin-bottom: 1rem;
+      display: inline-block;
+    }
+
+    .card h3 {
+      font-size: 1.15rem;
+      color: var(--primary);
+      margin-bottom: 0.5rem;
+    }
+
+    .card p {
+      color: #64748b;
+      font-size: 0.9rem;
+    }
+
+    /* Banner info */
+    .info-box {
+      margin-top: 3rem;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 12px;
+      padding: 1.5rem 2rem;
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+    }
+
+    .info-box-icon {
+      font-size: 2.5rem;
+    }
+
+    .info-box h4 {
+      color: #1e3a8a;
+      font-size: 1.05rem;
+      margin-bottom: 0.25rem;
+    }
+
+    .info-box p {
+      color: #3b82f6;
+      font-size: 0.9rem;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid #e2e8f0;
+      background: #ffffff;
+      padding: 2rem;
+      text-align: center;
+      color: #94a3b8;
+      font-size: 0.85rem;
+      margin-top: 5rem;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation -->
+  <nav class="navbar">
+    <div class="brand">
+      <span>✨</span> Aurora Grand Hotel & Spa
+    </div>
+    <ul class="nav-links">
+      <li><a href="#amenities">Amenities</a></li>
+      <li><a href="#dining">Dining</a></li>
+      <li><a href="#policies">Guest Policies</a></li>
+    </ul>
+    <a href="#book" class="cta-btn">Book Your Stay</a>
+  </nav>
+
+  <!-- Hero Header -->
+  <header class="hero">
+    <span class="hero-tag">Official Guest Portal</span>
+    <h1>Welcome to Serenity & Luxury</h1>
+    <p>
+      Discover modern coastal comfort with panoramic ocean views, award-winning spa treatments, and 24/7 AI-assisted concierge services.
+    </p>
+  </header>
+
+  <!-- Main Content -->
+  <main class="container">
+    <section class="section-title">
+      <h2>Hotel Amenities & Services</h2>
+      <p>Everything you need for an unforgettable five-star retreat.</p>
+    </section>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-icon">🏊‍♂️</div>
+        <h3>Heated Infinity Pool</h3>
+        <p>Open daily from 6:00 AM to 10:00 PM. Towel service, poolside bar, and cabanas available upon request.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">📶</div>
+        <h3>High-Speed Gigabit Wi-Fi</h3>
+        <p>Complimentary fiber Wi-Fi throughout all rooms and public spaces. Network name: <strong>Aurora-Guest</strong>.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">🍳</div>
+        <h3>Artisan Breakfast Buffet</h3>
+        <p>Complimentary farm-to-table breakfast served daily between 6:30 AM and 10:30 AM in the Grand Veranda.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">🕒</div>
+        <h3>Flexible Check-In / Out</h3>
+        <p>Check-in begins at 2:00 PM. Check-out is at 11:00 AM. Early check-in and late departures subject to availability.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">💆‍♀️</div>
+        <h3>Lotus Spa & Wellness</h3>
+        <p>Swedish massage, aromatherapy, and Finnish dry sauna available from 8:00 AM to 8:00 PM.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">🚗</div>
+        <h3>Valet Parking</h3>
+        <p>24-hour secured valet parking with complimentary EV fast-charging stations for hotel guests.</p>
+      </div>
+    </div>
+
+    <!-- Notice Box -->
+    <div class="info-box">
+      <div class="info-box-icon">💡</div>
+      <div>
+        <h4>Need immediate assistance?</h4>
+        <p>Click the floating chat bubble in the bottom corner to ask our AI Concierge about Wi-Fi credentials, dining reservations, or room upgrades.</p>
+      </div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer>
+    &copy; 2026 Aurora Grand Hotel & Spa • Integrated with NexusRAG Embeddable AI Widget
+  </footer>
+
+  <!-- ======================================================================= -->
+  <!-- NexusRAG AI Chatbot Widget Snippet                                      -->
+  <!-- ======================================================================= -->
+  <script>
+    // Demo configuration targeting the active local backend
+    window.NexusRAGConfig = {
+      // In production, the tenant pastes their unique widget key here:
+      widgetKey: "nxg_public_demo_hotel",
+      apiUrl: "http://localhost:8000"
+    };
+  </script>
+  <script src="/widget.js" async></script>
+
+</body>
+</html>

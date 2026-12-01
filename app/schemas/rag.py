@@ -21,6 +21,7 @@ class RAGChatRequest(BaseModel):
     question: Optional[str] = Field(None, min_length=1, max_length=4000, description="Customer question")
     message: Optional[str] = Field(None, min_length=1, max_length=4000, description="Alias for question")
     knowledge_base_id: Optional[uuid.UUID] = Field(None, description="Optional target knowledge base ID")
+    session_id: Optional[uuid.UUID] = Field(None, description="Optional conversation session ID")
 
     @model_validator(mode="after")
     def validate_question_or_message(self) -> "RAGChatRequest":
@@ -89,4 +90,5 @@ class RAGChatResponse(BaseModel):
     sources: List[RAGSourceReference] = Field(default_factory=list)
     retrieval_metadata: RAGRetrievalMetadata
     request_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: Optional[str] = None
 

@@ -92,7 +92,8 @@ def test_seed_demo_data_relationships(db: Session):
             TenantMembership.tenant_id == perfume_tenant.id,
         )
     ).scalar_one()
-    assert membership.role == "owner"
+    assert membership is not None
+    assert perfume_tenant.owner_id == owner_user.id
 
     # 2. Knowledge base and data source relationship
     kb = db.execute(
